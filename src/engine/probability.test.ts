@@ -1,0 +1,4 @@
+import {it,expect} from 'vitest';import {estimateHiddenCards} from './probability';
+it('estimates unseen ranks without asserting hidden identities',()=>{const p=estimateHiddenCards(['A','K'],[],{0:0,1:12,2:13,3:13},0);expect(p.byRank.A.count).toBe(3);expect(p.byRank.K.count).toBe(3);expect(p.byRank['2'].count).toBe(4);expect(p.byRank.A.probabilityBySeat[0]).toBe(0);expect(p.byRank.A.probabilityBySeat[1]).toBeGreaterThan(0);expect(p.unseen).toBe(50);});
+it('accounts for an unknown burned card without inventing its rank',()=>{const p=estimateHiddenCards(['A'],[],{0:0,1:12,2:13,3:13},0,1);expect(p.unseen).toBe(50);expect(p.byRank.A.count).toBeLessThan(3);expect(p.byRank.A.probabilityBySeat[1]).toBeGreaterThan(0);});
+it('reduces unseen card count by every revealed card',()=>{const p=estimateHiddenCards(['A'],['A','2'],{0:0,1:10,2:10,3:10},0);expect(p.byRank.A.count).toBe(2);expect(p.byRank['2'].count).toBe(3);expect(p.unseen).toBe(49);});
