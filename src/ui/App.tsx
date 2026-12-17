@@ -1,60 +1,296 @@
-import {useMemo,useState} from 'react';
-import {analyze,evaluateTeam,type Candidate} from '../engine/analyze';
-import {estimateHiddenCards} from '../engine/probability';
-import {applyMove,legalMoves} from '../engine/rules';
-import {applyMatchMove,continueAfterKoushWindow,declareMatchKoush,discardUnplayableCard,startMatch,winningTeam,type MatchState} from '../engine/match';
-import {CARD_LABELS,CARD_RANKS,initialState,PLAYER_COLORS,PLAYER_LABELS,TEAMS,type CardRank,type GameState,type Player,type RuleConfig} from '../engine/types';
-const RANKS=CARD_RANKS;
-function App(){
- const [state,setState]=useState<GameState>(initialState());const [match,setMatch]=useState<MatchState|null>(null);const [mode,setMode]=useState<'visible'|'private'>('visible');const [privatePlayer,setPrivatePlayer]=useState<Player>(0);const [selectedStone,setSelectedStone]=useState('0-0');const [movesLog,setMovesLog]=useState<{label:string;team:number}[]>([]);const [history,setHistory]=useState<{state:GameState;log:{label:string;team:number}[]}[]>([]);const [future,setFuture]=useState<{state:GameState;log:{label:string;team:number}[]}[]>([]);const [revealedInput,setRevealedInput]=useState<CardRank|'no'|'yes'>('no');const [revealedPlayer,setRevealedPlayer]=useState<Player>(0);const [probability,setProbability]=useState(true);
- const config:RuleConfig={hiddenHands:mode==='private'};
- const current=state.currentPlayer;const winningSide=match?winningTeam(match.game):undefined;const candidates=useMemo(()=>match?.phase==='complete'||match?.phase==='koush'||(mode==='private'&&current!==privatePlayer)?[]:analyze(state,config,mode),[state,mode,current,privatePlayer,match?.phase]);
- const handSizes=([0,1,2,3] as Player[]).reduce((acc,p)=>({...acc,[p]:match?match.game.hands[p].length:Math.max(0,13-state.playedBy[p].length-state.unknownPlayedBy[p])}),{0:13,1:13,2:13,3:13} as Record<Player,number>);const remaining=useMemo(()=>estimateHiddenCards(state.hands[privatePlayer],state.playedCards,handSizes,privatePlayer,Object.values(state.unknownPlayedBy).reduce((a,b)=>a+b,0)),[state,privatePlayer]);
- const selected=state.stones.find(s=>s.id===selectedStone);const point=(section:number,pos:number)=>{const idx=section*18+(pos-1);const a=(idx/72)*Math.PI*2-Math.PI/2;return{x:210+170*Math.cos(a),y:210+170*Math.sin(a)};};
- const commit=(next:GameState,label?:string)=>{setHistory(h=>[...h,{state,log:movesLog}]);setFuture([]);setState(next);if(label)setMovesLog(m=>[{label,team:TEAMS[current]},...m].slice(0,20));};
- const beginMatch=()=>{const next=startMatch();setMatch(next);setState(next.game);setMovesLog([{label:`توزيع ${next.batch+1} · الموزع ${PLAYER_LABELS[next.dealer]}`,team:TEAMS[next.game.currentPlayer]}]);setHistory([]);setFuture([]);};
- const record=(move:Candidate['move'])=>{const found=legalMoves(state,current,config).find(m=>m.id===move.id);if(!found)return;if(match){try{const next=applyMatchMove(match,found,Math.random,config);setMatch(next);commit(next.game,`${PLAYER_LABELS[current]} · ${CARD_LABELS[found.card]} · ${found.note}${next.batch!==match.batch?' · التوزيع التالي':''}`);}catch{return;}}else commit(applyMove(state,found),`${PLAYER_LABELS[current]} · ${CARD_LABELS[found.card]} · ${found.note}`);};
- const declareKoushFor=(player:Player)=>{if(!match)return;try{const next=declareMatchKoush(match,player);setMatch(next);commit(next.game,`إعلان كوش من ${PLAYER_LABELS[player]} · إعادة التوزيع`);}catch{return;}};
- const passKoush=()=>{if(!match)return;const next=continueAfterKoushWindow(match);setMatch(next);setState(next.game);};
- const discardCard=(card:CardRank)=>{if(!match)return;try{const next=discardUnplayableCard(match,card);setMatch(next);commit(next.game,`${PLAYER_LABELS[current]} · التخلص من ${CARD_LABELS[card]} لعدم وجود نقلة قانونية`);}catch{return;}};
- const editLocation=(location:GameState['stones'][number]['location'])=>{if(match||!selected)return;if(location.kind==='finish'&&(location.owner!==selected.owner||state.stones.some(s=>s.id!==selected.id&&s.location.kind==='finish'&&s.location.owner===location.owner&&s.location.slot===location.slot)))return;const next={...state,stones:state.stones.map(s=>s.id===selected.id?{...s,location}:s)};commit(next);};
- const toggleCard=(rank:CardRank,player:Player)=>{if(match)return;const hand=state.hands[player];const index=hand.lastIndexOf(rank);let changed=[...hand];if(index>=0)changed.splice(index,1);else{const entered=mode==='visible'?([0,1,2,3] as Player[]).reduce<number>((n,p)=>n+state.hands[p].filter(x=>x===rank).length,0):state.hands[privatePlayer].filter(x=>x===rank).length;const remainingCopies=4-entered-state.playedCards.filter(x=>x===rank).length;if(hand.length<13&&remainingCopies>0)changed=[...hand,rank];}const next={...state,hands:{...state.hands,[player]:changed}};commit(next);};
- const recordReveal=()=>{if(match||revealedInput==='no'||revealedInput==='yes')return;const hands={...state.hands};const known=mode==='visible'||revealedPlayer===privatePlayer;if(known){hands[revealedPlayer]=[...hands[revealedPlayer]];const index=hands[revealedPlayer].indexOf(revealedInput);if(index>=0)hands[revealedPlayer].splice(index,1);}commit({...state,hands,playedCards:[...state.playedCards,revealedInput],playedBy:{...state.playedBy,[revealedPlayer]:[...state.playedBy[revealedPlayer],revealedInput]}},`كشف بطاقة ${CARD_LABELS[revealedInput]} · ${PLAYER_LABELS[revealedPlayer]}`);};
- const undo=()=>{if(match||!history.length)return;const previous=history[history.length-1];setFuture(f=>[{state,log:movesLog},...f]);setState(previous.state);setMovesLog(previous.log);setHistory(h=>h.slice(0,-1));};const redo=()=>{if(match||!future.length)return;const next=future[0];setHistory(h=>[...h,{state,log:movesLog}]);setState(next.state);setMovesLog(next.log);setFuture(f=>f.slice(1));};
- const clear=()=>{setHistory(h=>[...h,{state,log:movesLog}]);setFuture([]);setMatch(null);setState(initialState());setMovesLog([]);setSelectedStone('0-0');};
- const addDemo=()=>{const n=initialState();n.hands={0:[...RANKS],1:[...RANKS],2:[...RANKS],3:[...RANKS]};n.stones=n.stones.map((s,i)=>i===0?{...s,location:{kind:'track' as const,section:0,position:6}}:i===4?{...s,location:{kind:'track' as const,section:1,position:7}}:i===8?{...s,location:{kind:'track' as const,section:2,position:3}}:i===12?{...s,location:{kind:'track' as const,section:3,position:12}}:s);commit(n,'تحميل وضع تجريبي');};
- const allHands=mode==='visible';const evaluation=evaluateTeam(state,TEAMS[allHands?current:privatePlayer]);const activeHand=allHands?current:privatePlayer;
- return <main className="shell">
-  <header className="topbar"><div className="brand"><span className="brand-mark">J</span><div><strong>JACKAROO ENGINE</strong><small>محرّك تحليل اللعب · إصدار تجريبي</small></div></div><div className="top-actions"><span className="status"><i/> المحرك يعمل محلياً</span><button className="ghost" onClick={undo} disabled={!!match||!history.length}>↶ تراجع</button><button className="ghost" onClick={redo} disabled={!!match||!future.length}>↷ إعادة</button></div></header>
-  <section className="intro"><div><div className="eyebrow">تحليل شراعي · ٤ لاعبين · ٢ ضد ٢</div><h1>اقرأ الرقعة.<br/><em>خطّط للفريق.</em></h1><p>محرك مستقل لتقييم الموقف الجماعي، اختبار التكتيكات، وتتبع احتمالات الأوراق المخفية.</p></div><div className="intro-badge"><span>تقييم الفريق الحالي</span><strong>{evaluation>0?'+':''}{evaluation.toFixed(1)}</strong><small>مؤشر استرشادي · ليس ضماناً للفوز</small></div></section>
-  <section className="toolbar"><div className="mode-picker"><span>وضع التحليل</span><button className={allHands?'active':''} onClick={()=>setMode('visible')}>كل الأيدي ظاهرة</button><button className={!allHands?'active':''} onClick={()=>setMode('private')}>أوراقي فقط</button>{!allHands&&<label className="seat-select">مقعدي <select value={privatePlayer} onChange={e=>{const p=Number(e.target.value) as Player;setPrivatePlayer(p);setSelectedStone(`${p}-0`);}}>{([0,1,2,3] as Player[]).map(p=><option value={p} key={p}>{PLAYER_LABELS[p]}</option>)}</select></label>}</div><div className="toolbar-right"><label className="seat-select">دور اللعب <select value={current} disabled={!!match} onChange={e=>{const p=Number(e.target.value) as Player;setSelectedStone(`${p}-0`);commit({...state,currentPlayer:p});}}>{([0,1,2,3] as Player[]).map(p=><option value={p} key={p}>{PLAYER_LABELS[p]}</option>)}</select></label>{!match&&<><button className="outline" onClick={addDemo}>تحميل وضع تجريبي</button><button className="primary" onClick={beginMatch}>ابدأ التوزيع التلقائي</button></>}<button className="danger" onClick={clear}>{match?'إنهاء المباراة':'＋ وضع جديد'}</button></div></section>
-  {match&&<section className={`match-banner ${match.dealing?'dealing':''}`} aria-live="polite"><div><b>{match.phase==='complete'?(winningSide===undefined?'انتهت المباراة':`انتهت المباراة · فاز الفريق ${winningSide+1}`):match.phase==='koush'?'نافذة إعلان كوش':`الدور للاعب ${PLAYER_LABELS[match.game.currentPlayer]}`}</b><span>الموزع: {PLAYER_LABELS[match.dealer]} · التوزيع {match.batch+1} من ٣ · {match.batch===2?'٥':'٤'} بطاقات لكل لاعب · دورة {match.cycle}</span></div><div className="deal-indicators">{([0,1,2,3] as Player[]).map(p=><span key={p} className={match.lastDealt.includes(p)?'dealt':''} style={{borderColor:PLAYER_COLORS[p],color:PLAYER_COLORS[p],animationDelay:`${Math.max(0,match.lastDealt.indexOf(p))*90}ms`}}>{PLAYER_LABELS[p]} · {state.hands[p].length}</span>)}</div>{match.phase==='koush'&&<div className="koush-actions"><strong>يمكن للاعب مؤهل إعلان كوش؛ يقبل إعلان واحد فقط.</strong>{match.eligibleToDeclare.map(p=><button key={p} className="outline" onClick={()=>declareKoushFor(p)}>إعلان كوش · {PLAYER_LABELS[p]}</button>)}<button className="primary" onClick={passKoush}>متابعة اللعب</button></div>}{match.phase==='playing'&&match.game.hands[current].length>0&&(mode==='visible'||current===privatePlayer)&&legalMoves(state,current,config).length===0&&<div className="discard-options"><span>لا توجد نقلة قانونية؛ اختر بطاقة للتخلص منها:</span>{Array.from(new Set(match.game.hands[current])).map(card=><button key={card} className="card" onClick={()=>discardCard(card)}>{CARD_LABELS[card]}</button>)}</div>}</section>}
-  <div className="main-grid">
-   <section className="board-panel panel"><div className="panel-head"><div><span className="section-index">01 / الرقعة</span><h2>الموقف الحالي</h2></div><span className="legend"><i className="safe-dot"/> أمان <i className="track-dot"/> مسار</span></div>
-    <div className="board-wrap"><svg className="board" viewBox="0 0 420 420" role="img" aria-label="لوحة جاكارو تفاعلية"><defs><radialGradient id="felt"><stop stopColor="#273448"/><stop offset="1" stopColor="#192331"/></radialGradient></defs><polygon points="115,28 305,28 392,115 392,305 305,392 115,392 28,305 28,115" fill="url(#felt)" stroke="#4a5564" strokeWidth="2"/><circle cx="210" cy="210" r="149" fill="none" stroke="#475467" strokeWidth="1" strokeDasharray="2 7"/>
-      {([0,1,2,3] as Player[]).map(seat=>{const angle=(seat*90+45)*Math.PI/180-Math.PI/2;const x=210+128*Math.cos(angle),y=210+128*Math.sin(angle);return <g key={`seat${seat}`}><circle cx={x} cy={y} r="28" fill={`${PLAYER_COLORS[seat]}18`} stroke={`${PLAYER_COLORS[seat]}65`}/><text x={x} y={y+4} textAnchor="middle" fill={PLAYER_COLORS[seat]} fontSize="10" fontWeight="700">{['أ','ب','ج','د'][seat]}</text></g>})}
-      {([0,1,2,3] as Player[]).flatMap(seat=>Array.from({length:18},(_,i)=>{const position=i+1,{x,y}=point(seat,position);const occupant=state.stones.find(s=>s.location.kind==='track'&&s.location.section===seat&&s.location.position===position);const selectedHere=occupant?.id===selectedStone;return <g key={`${seat}-${position}`} onClick={()=>editLocation({kind:'track',section:seat,position})} className="cell" tabIndex={0} role="button" aria-label={`${PLAYER_LABELS[seat]}، موقع ${position}`}><circle cx={x} cy={y} r="8.5" fill={occupant?PLAYER_COLORS[occupant.owner]:'#dfc990'} stroke={selectedHere?'#fff':'#080c12'} strokeWidth={selectedHere?3:1.5}/>{occupant&&<text x={x} y={y+3} textAnchor="middle" fontSize="7" fill="#111">{occupant.id.slice(2)}</text>}</g>}))}
-      {([0,1,2,3] as Player[]).map(seat=>{const a=(seat*90+45)*Math.PI/180-Math.PI/2,x=210+77*Math.cos(a),y=210+77*Math.sin(a);const stones=state.stones.filter(s=>s.location.kind==='track'&&s.location.section===seat&&s.location.position===0);return <g key={`home${seat}`} onClick={()=>editLocation({kind:'track',section:seat,position:0})} className="cell" role="button"><rect x={x-13} y={y-13} width="26" height="26" rx="7" fill="#171d27" stroke={PLAYER_COLORS[seat]} strokeWidth="2"/><text x={x} y={y+4} textAnchor="middle" fontSize="11" fill={PLAYER_COLORS[seat]}>{stones.length||'◇'}</text></g>})}
-      {([0,1,2,3] as Player[]).flatMap(seat=>Array.from({length:4},(_,slot)=>{const a=(seat*90+45)*Math.PI/180-Math.PI/2,radius=120-slot*13,x=210+radius*Math.cos(a),y=210+radius*Math.sin(a),rotation=a*180/Math.PI+90;const occupant=state.stones.find(s=>s.location.kind==='finish'&&s.location.owner===seat&&s.location.slot===slot);const chosen=selected?.owner===seat;return <g key={`finish-${seat}-${slot}`} onClick={()=>editLocation({kind:'finish',owner:seat,slot})} className="cell" role="button" aria-label={`مسار نهاية ${PLAYER_LABELS[seat]}، خانة ${slot+1}`}><rect x={x-8} y={y-6} width="16" height="12" rx="3" transform={`rotate(${rotation} ${x} ${y})`} fill={occupant?PLAYER_COLORS[occupant.owner]:chosen?'#e7c884':'#25303d'} stroke={chosen?PLAYER_COLORS[seat]:'#7b8999'} strokeWidth="1.3"/><text x={x} y={y+2.5} textAnchor="middle" fontSize="6" fill={occupant?'#111':'#dce3ea'}>{occupant?occupant.id.slice(2):slot+1}</text></g>}))}
-      <circle cx="210" cy="210" r="38" fill="#121a26" stroke="#5b6778"/><text x="210" y="207" textAnchor="middle" fill="#f0d79c" fontSize="12" fontWeight="800">2 × 2</text><text x="210" y="222" textAnchor="middle" fill="#8996a8" fontSize="8">TEAM PLAY</text></svg>
-     </div><div className="board-key">{match?'تعديل الرقعة اليدوي متوقف أثناء المباراة · تحريك الأحجار عبر النقلات القانونية فقط':'اختر حجراً ثم خانة لتعديل الموضع · مسار النهاية خاص بصاحبه وخاناته المشغولة لا تُختار'}</div>
-     <div className="stone-control"><div className="subhead"><strong>أحجار {PLAYER_LABELS[current]}</strong><span>اختر حجراً للتحريك اليدوي</span></div><div className="stones">{state.stones.filter(s=>s.owner===current).map((stone,i)=><button key={stone.id} className={`stone-chip ${selectedStone===stone.id?'chosen':''}`} onClick={()=>setSelectedStone(stone.id)}><i style={{background:PLAYER_COLORS[current]}}/>{i+1}<small>{stone.location.kind==='yard'?'خارج':stone.location.kind==='track'?stone.location.position===0?'آمن':`${stone.location.section+1}:${stone.location.position}`:stone.location.kind==='finish'?'نهاية':'آمن'}</small></button>)}</div></div>
-   </section>
-   <aside className="right-column">
-    <section className="panel hand-panel"><div className="panel-head"><div><span className="section-index">02 / البطاقات</span><h2>{allHands?'الأيدي المعروفة':'يد اللاعب'}</h2></div><span className="count-pill">{state.hands[activeHand].length} بطاقة</span></div>
-     <div className="hands-tabs">{(allHands?([0,1,2,3] as Player[]):[privatePlayer]).map(p=><div className="hand-row" key={p}><div className="hand-row-head"><span className="hand-player"><i style={{background:PLAYER_COLORS[p]}}/>{PLAYER_LABELS[p]}{!allHands?' · يدي':''}</span><span className="team-toggle">الفريق {TEAMS[p]+1} · مقابل الشريك</span></div>{p===activeHand||allHands?<div className="cards">{RANKS.map(r=><button key={r} className={`card ${state.hands[p].includes(r)?'in-hand':''}`} disabled={!!match} onClick={()=>toggleCard(r,p)} title={`إضافة أو إزالة ${CARD_LABELS[r]}`}>{CARD_LABELS[r]}</button>)}</div>:<span className="hidden-count">•••••••••••••</span>}</div>)}</div>
-     <div className="rule-hint"><b>النهاية الخاصة:</b> يدخلها حجر مالكها فقط. لا يجوز الهبوط على خانة مشغولة، ولا تُؤخذ أحجار النهاية أو تُزاح. يمكن لحجر النهاية تجاوز الأحجار في طريقه إلى خانة فارغة.</div>
-    </section>
-    <section className="analysis-panel panel"><div className="panel-head"><div><span className="section-index">03 / المحرك</span><h2>أفضل النقلات</h2></div><span className="engine-tag">8-BIT · HEURISTIC · عمق ٢</span></div>
-      {candidates.length?candidates.map((c,i)=><CandidateCard key={c.move.id} c={c} rank={i} onPlay={record}/>):<div className="empty">{match?.phase==='complete'?(winningSide===undefined?'انتهت المباراة.':`انتهت المباراة. فاز الفريق ${winningSide+1}.`):match?.phase==='koush'?'اختر إعلان كوش مؤهلاً أو تابع اللعب قبل إتاحة النقلات.':mode==='private'&&current!==privatePlayer?`الدور الآن للاعب ${PLAYER_LABELS[current]}. لا أملك أوراقه؛ سيظهر التحليل عندما يصبح الدور لمقعدك.`:'أدخل بطاقات اللاعب وحرّك حجراً إلى المسار لبدء التحليل.'}</div>}
-      <div className="score-note">القيمة رقم استرشادي لفريق اللاعب صاحب الدور. البحث محدود برد واحد، ولا يثبت الأمثلية.</div>
-    </section>
-   </aside>
-  </div>
-  <div className="lower-grid"><section className="panel probability-panel"><div className="panel-head"><div><span className="section-index">04 / المعلومات المخفية</span><h2>تقدير الأوراق غير المكشوفة</h2></div><button className="text-toggle" onClick={()=>setProbability(!probability)}>{probability?'إخفاء':'إظهار'}</button></div>{mode==='visible'?<p className="muted">كل الأيدي ظاهرة؛ لا حاجة لتقدير مخفي. في الوضع الخاص تُحسب احتمالات الرتب من الأوراق التي أُدخلت وكُشفت.</p>:probability&&<><p className="muted">احتمال أن يملك كل خصم بطاقة واحدة على الأقل من الرتبة، وفق مجموعة أوراق ٥٢ ورقة وافتراض ١٣ ورقة لكل لاعب. تقدير احتمالي لا يكشف هوية اليد.</p><div className="prob-grid">{(['A','K','7','10','J','Q'] as CardRank[]).map(rank=><div className="prob-item" key={rank}><span>{CARD_LABELS[rank]}</span>{([0,1,2,3] as Player[]).filter(p=>p!==privatePlayer).map(p=><div key={p} className="prob-line"><i style={{background:PLAYER_COLORS[p]}}/>{PLAYER_LABELS[p]}<b>{Math.round(remaining.byRank[rank].probabilityBySeat[p]*100)}٪</b></div>)}</div>)}</div><small className="footnote">الأوراق المتبقية في النموذج: {remaining.unseen} · يبدأ التحديث من بطاقات اليد وسجل الكشف في هذه الجلسة.</small></>}</section>
-   <section className="panel history-panel"><div className="panel-head"><div><span className="section-index">05 / السجل</span><h2>الأحداث المسجلة</h2></div><span className="count-pill">{movesLog.length}</span></div><div className="reveal-form"><select value={revealedInput} onChange={e=>setRevealedInput(e.target.value as CardRank|'no'|'yes')}><option value="no">اختر بطاقة مكشوفة</option>{RANKS.map(r=><option key={r} value={r}>{CARD_LABELS[r]}</option>)}</select><select value={revealedPlayer} onChange={e=>setRevealedPlayer(Number(e.target.value) as Player)}>{([0,1,2,3] as Player[]).map(p=><option value={p} key={p}>{PLAYER_LABELS[p]}</option>)}</select><button className="outline" disabled={!!match} onClick={recordReveal}>＋ كشف بطاقة</button></div><div className="history-list">{movesLog.length?movesLog.map((item,i)=><div className="history-item" key={`${i}-${item.label}`}><span className="history-num">{String(movesLog.length-i).padStart(2,'0')}</span><span>{item.label}</span></div>):<div className="empty compact">لا توجد نقلات مسجلة بعد.</div>}</div></section></div>
-  <footer><span>JACKAROO ENGINE <b>BUILD 0.1</b></span><span>مستقل · لا اتصال بخدمات أو قواعد بيانات خارجية</span><span>القواعد المعتمدة موثقة في RULES.md</span></footer>
- </main>
+import { useMemo, useState, type CSSProperties } from 'react';
+import { analyze, evaluateTeam, type Candidate } from '../engine/analyze';
+import { estimateHiddenCards } from '../engine/probability';
+import { applyMove, legalMoves } from '../engine/rules';
+import { applyMatchMove, continueAfterKoushWindow, declareMatchKoush, discardUnplayableCard, startMatch, winningTeam, type MatchState } from '../engine/match';
+import { CARD_LABELS, CARD_RANKS, initialState, PLAYER_COLORS, PLAYER_LABELS, sameLocation, TEAMS, type CardRank, type GameState, type Move, type Player, type RuleConfig, type StoneLocation } from '../engine/types';
+import PixelBoard from './PixelBoard';
+import { playGameSound } from './sound';
+
+const RANKS = CARD_RANKS;
+const PLAYERS = [0, 1, 2, 3] as Player[];
+type GameEvent = { label: string; team: number };
+const seatClass: Record<Player, string> = { 0: 'station-top', 1: 'station-right', 2: 'station-bottom', 3: 'station-left' };
+
+function App() {
+  const [state, setState] = useState<GameState>(initialState);
+  const [match, setMatch] = useState<MatchState | null>(null);
+  const [mode, setMode] = useState<'visible' | 'private'>('visible');
+  const [privatePlayer, setPrivatePlayer] = useState<Player>(0);
+  const [selectedStone, setSelectedStone] = useState('0-0');
+  const [selectedCard, setSelectedCard] = useState<CardRank | null>(null);
+  const [movesLog, setMovesLog] = useState<GameEvent[]>([]);
+  const [history, setHistory] = useState<{ state: GameState; log: GameEvent[] }[]>([]);
+  const [future, setFuture] = useState<{ state: GameState; log: GameEvent[] }[]>([]);
+  const [revealedInput, setRevealedInput] = useState<CardRank | 'no' | 'yes'>('no');
+  const [revealedPlayer, setRevealedPlayer] = useState<Player>(0);
+  const [probability, setProbability] = useState(true);
+  const [allMoveOptions, setAllMoveOptions] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
+  const [lastMove, setLastMove] = useState<Move>();
+  const [notice, setNotice] = useState('');
+
+  const current = state.currentPlayer;
+  const config: RuleConfig = { hiddenHands: mode === 'private' };
+  const winner = match ? winningTeam(match.game) : undefined;
+  const privateBlind = !!match && mode === 'private' && current !== privatePlayer;
+  const candidates = useMemo(() => {
+    if (match?.phase === 'complete' || match?.phase === 'koush' || privateBlind) return [];
+    return analyze(state, config, mode);
+  }, [state, mode, privatePlayer, match?.phase, privateBlind]);
+  const currentLegalMoves = useMemo(() => {
+    if (match?.phase === 'complete' || match?.phase === 'koush' || privateBlind) return [];
+    return legalMoves(state, current, config);
+  }, [state, current, mode, privatePlayer, match?.phase, privateBlind]);
+  const shownMoves = selectedCard ? currentLegalMoves.filter(move => move.card === selectedCard) : currentLegalMoves;
+  const handSizes = PLAYERS.reduce((result, player) => ({
+    ...result,
+    [player]: match ? match.game.hands[player].length : Math.max(0, 13 - state.playedBy[player].length - state.unknownPlayedBy[player]),
+  }), { 0: 13, 1: 13, 2: 13, 3: 13 } as Record<Player, number>);
+  const remaining = useMemo(() => estimateHiddenCards(
+    state.hands[privatePlayer], state.playedCards, handSizes, privatePlayer,
+    Object.values(state.unknownPlayedBy).reduce((sum, count) => sum + count, 0),
+  ), [state, privatePlayer, match]);
+  const selected = state.stones.find(stone => stone.id === selectedStone);
+  const evaluation = evaluateTeam(state, TEAMS[mode === 'visible' ? current : privatePlayer]);
+  const allHands = mode === 'visible';
+
+  const appendEvent = (label: string, team = TEAMS[current]) => setMovesLog(events => [{ label, team }, ...events].slice(0, 32));
+  const commit = (next: GameState, label?: string) => {
+    setHistory(items => [...items.slice(-39), { state, log: movesLog }]);
+    setFuture([]);
+    setState(next);
+    if (label) appendEvent(label);
+  };
+  const flashMove = (move: Move) => {
+    setLastMove(move);
+    if (typeof window !== 'undefined') window.setTimeout(() => setLastMove(previous => previous === move ? undefined : previous), 1250);
+  };
+  const beginMatch = () => {
+    const next = startMatch();
+    setMatch(next);
+    setState(next.game);
+    setMovesLog([{ label: `بدء المباراة · التوزيع ${next.batch + 1} · الموزع ${PLAYER_LABELS[next.dealer]}`, team: TEAMS[next.game.currentPlayer] }]);
+    setHistory([]); setFuture([]); setSelectedCard(null); setLastMove(undefined); setNotice('');
+    playGameSound('deal', soundOn);
+  };
+  const record = (move: Candidate['move'] | Move) => {
+    const found = legalMoves(state, current, config).find(candidate => candidate.id === move.id);
+    if (!found) return;
+    if (match) {
+      try {
+        const next = applyMatchMove(match, found, Math.random, config);
+        setMatch(next); setSelectedCard(null); setNotice(''); flashMove(found);
+        commit(next.game, `${PLAYER_LABELS[current]} · ${CARD_LABELS[found.card]} · ${found.note}${next.batch !== match.batch ? ' · التوزيع التالي' : ''}`);
+        if (next.phase === 'complete') playGameSound('victory', soundOn);
+        else if (found.captured.length || found.cleared.length || found.kind === 'swap') playGameSound('capture', soundOn);
+        else playGameSound('move', soundOn);
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : 'تعذر تسجيل الحركة.');
+      }
+    } else {
+      const next = applyMove(state, found);
+      flashMove(found);
+      commit(next, `${PLAYER_LABELS[current]} · ${CARD_LABELS[found.card]} · ${found.note}`);
+      playGameSound(found.captured.length || found.cleared.length ? 'capture' : 'move', soundOn);
+    }
+  };
+  const declareKoushFor = (player: Player) => {
+    if (!match) return;
+    try {
+      const next = declareMatchKoush(match, player);
+      setMatch(next); setSelectedCard(null); setState(next.game);
+      setHistory(items => [...items.slice(-39), { state, log: movesLog }]); setFuture([]);
+      appendEvent(`إعلان كوش من ${PLAYER_LABELS[player]} · إعادة التوزيع`);
+      playGameSound('deal', soundOn);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'تعذر إعلان كوش.');
+    }
+  };
+  const passKoush = () => {
+    if (!match) return;
+    const next = continueAfterKoushWindow(match);
+    setMatch(next); setState(next.game); setSelectedCard(null);
+    appendEvent('متابعة اللعب بعد نافذة الكوش');
+  };
+  const discardCard = (card: CardRank) => {
+    if (!match) return;
+    try {
+      const next = discardUnplayableCard(match, card);
+      setMatch(next); setSelectedCard(null); setNotice('');
+      const discardMove: Move = { id: `${card}:discard:${current}:${state.turn}`, card, kind: 'discard', actor: current, path: [], captured: [], cleared: [], distance: 0, note: 'تم التخلص من البطاقة لعدم وجود نقلة قانونية.' };
+      flashMove(discardMove);
+      commit(next.game, `${PLAYER_LABELS[current]} · التخلص من ${CARD_LABELS[card]} لعدم وجود نقلة قانونية`);
+      playGameSound('move', soundOn);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'تعذر التخلص من البطاقة.');
+    }
+  };
+  const editLocation = (location: StoneLocation) => {
+    if (match || !selected) return;
+    if (location.kind === 'finish' && (location.owner !== selected.owner || state.stones.some(stone => stone.id !== selected.id && stone.location.kind === 'finish' && stone.location.owner === location.owner && stone.location.slot === location.slot))) return;
+    const next = { ...state, stones: state.stones.map(stone => stone.id === selected.id ? { ...stone, location } : stone) };
+    commit(next);
+  };
+  const onBoardCell = (location: StoneLocation) => {
+    if (!match) { editLocation(location); return; }
+    if (match.phase !== 'playing' || privateBlind) return;
+    const matches = shownMoves.filter(move => (move.to && sameLocation(move.to, location)) || (move.swapTo && sameLocation(move.swapTo, location)) || move.segments?.some(segment => sameLocation(segment.to, location)));
+    const distinct = [...new Map(matches.map(move => [move.id, move])).values()];
+    if (distinct.length) { setSelectedCard(distinct[0].card); setNotice('تم تحديد البطاقة؛ اختر النقلة من قائمة الحركات القانونية لتأكيدها.'); return; }
+    setNotice('هذه الخانة ليست وجهة قانونية للحركة المحددة.');
+  };
+  const toggleCard = (rank: CardRank, player: Player) => {
+    if (match) { if (current === player && !privateBlind) { setSelectedCard(selectedCard === rank ? null : rank); setNotice(''); } return; }
+    const hand = state.hands[player];
+    const index = hand.lastIndexOf(rank);
+    const changed = [...hand];
+    if (index >= 0) changed.splice(index, 1);
+    else {
+      const entered = mode === 'visible' ? PLAYERS.reduce<number>((count, seat) => count + state.hands[seat].filter(card => card === rank).length, 0) : state.hands[privatePlayer].filter(card => card === rank).length;
+      const copiesLeft = 4 - entered - state.playedCards.filter(card => card === rank).length;
+      if (hand.length < 13 && copiesLeft > 0) changed.push(rank);
+    }
+    const next = { ...state, hands: { ...state.hands, [player]: changed } };
+    commit(next);
+  };
+  const recordReveal = () => {
+    if (match || revealedInput === 'no' || revealedInput === 'yes') return;
+    const hands = { ...state.hands };
+    const known = mode === 'visible' || revealedPlayer === privatePlayer;
+    if (known) {
+      hands[revealedPlayer] = [...hands[revealedPlayer]];
+      const index = hands[revealedPlayer].indexOf(revealedInput);
+      if (index >= 0) hands[revealedPlayer].splice(index, 1);
+    }
+    commit({ ...state, hands, playedCards: [...state.playedCards, revealedInput], playedBy: { ...state.playedBy, [revealedPlayer]: [...state.playedBy[revealedPlayer], revealedInput] } }, `كشف بطاقة ${CARD_LABELS[revealedInput]} · ${PLAYER_LABELS[revealedPlayer]}`);
+  };
+  const undo = () => {
+    if (match || !history.length) return;
+    const previous = history[history.length - 1];
+    setFuture(items => [{ state, log: movesLog }, ...items]); setState(previous.state); setMovesLog(previous.log); setHistory(items => items.slice(0, -1));
+  };
+  const redo = () => {
+    if (match || !future.length) return;
+    const next = future[0];
+    setHistory(items => [...items, { state, log: movesLog }]); setState(next.state); setMovesLog(next.log); setFuture(items => items.slice(1));
+  };
+  const reset = () => {
+    if (match?.phase === 'complete') { beginMatch(); return; }
+    setHistory([]); setFuture([]); setMatch(null); setState(initialState()); setMovesLog([]); setSelectedStone('0-0'); setSelectedCard(null); setLastMove(undefined); setNotice('');
+  };
+  const addDemo = () => {
+    const demo = initialState();
+    demo.hands = { 0: [...RANKS], 1: [...RANKS], 2: [...RANKS], 3: [...RANKS] };
+    demo.stones = demo.stones.map((stone, index) => index === 0 ? { ...stone, location: { kind: 'track' as const, section: 0, position: 6 } } : index === 4 ? { ...stone, location: { kind: 'track' as const, section: 1, position: 7 } } : index === 8 ? { ...stone, location: { kind: 'track' as const, section: 2, position: 3 } } : index === 12 ? { ...stone, location: { kind: 'track' as const, section: 3, position: 12 } } : stone);
+    commit(demo, 'تحميل وضع تجريبي');
+  };
+
+  const manualTurn = !match;
+  const noLegalMove = !!match && match.phase === 'playing' && currentLegalMoves.length === 0 && match.game.hands[current].length > 0;
+  const visibleDiscard = noLegalMove && (allHands || current === privatePlayer);
+
+  return (
+    <main className="game-shell">
+      <header className="topbar pixel-panel">
+        <div className="brand-lockup"><div className="brand-emblem" aria-hidden="true"><span>J</span></div><div><strong>JACKAROO ENGINE</strong><small>محرّك جاكارو · 2 ضد 2</small></div></div>
+        <div className="header-right"><span className="local-status"><i />اللعب محلي · لا يوجد اتصال خارجي</span><button className={`sound-toggle ${soundOn ? 'is-on' : ''}`} onClick={() => setSoundOn(value => !value)} aria-pressed={soundOn} title={soundOn ? 'إيقاف الأصوات' : 'تشغيل الأصوات'}>{soundOn ? '♫ الصوت' : '♪ صامت'}</button><button className="pixel-button quiet" onClick={undo} disabled={!!match || !history.length}>↶ تراجع</button><button className="pixel-button quiet" onClick={redo} disabled={!!match || !future.length}>↷ إعادة</button></div>
+      </header>
+
+      <section className="command-deck pixel-panel">
+        <div className="mode-controls"><span className="eyebrow">لوحة التحكم</span><div className="segmented"><button className={allHands ? 'selected' : ''} onClick={() => setMode('visible')}>كل الأيدي</button><button className={!allHands ? 'selected' : ''} onClick={() => setMode('private')}>يدي فقط</button></div>{!allHands && <label className="compact-select">مقعدي<select value={privatePlayer} onChange={event => { const player = Number(event.target.value) as Player; setPrivatePlayer(player); setSelectedStone(`${player}-0`); setSelectedCard(null); }}><option value="0">الأحمر</option><option value="1">الأزرق</option><option value="2">الأخضر</option><option value="3">الأسود</option></select></label>}</div>
+        <div className="command-actions toolbar-right"><label className="compact-select turn-select">دور اللعب<select value={current} disabled={!!match} onChange={event => { const player = Number(event.target.value) as Player; setSelectedStone(`${player}-0`); setSelectedCard(null); commit({ ...state, currentPlayer: player }); }}><option value="0">الأحمر</option><option value="1">الأزرق</option><option value="2">الأخضر</option><option value="3">الأسود</option></select></label>{manualTurn ? <><button className="pixel-button secondary" onClick={addDemo}>تحميل وضع تجريبي</button><button className="pixel-button primary" onClick={beginMatch}>▶ ابدأ التوزيع التلقائي</button></> : <span className="match-live-chip"><i />مباراة جارية</span>}<button className="pixel-button danger" onClick={reset}>{match ? match.phase === 'complete' ? 'مباراة جديدة' : 'إنهاء المباراة' : '＋ إعادة الوضع'}</button></div>
+      </section>
+
+      {match && <section className={`match-ribbon match-banner pixel-panel ${match.phase === 'complete' ? 'is-complete' : match.phase === 'koush' ? 'is-koush' : ''}`} aria-live="polite">
+        <div className="match-state-block"><span className="eyebrow">حالة المباراة</span><strong>{match.phase === 'complete' ? (winner === undefined ? 'انتهت المباراة' : `فاز الفريق ${winner + 1}`) : match.phase === 'koush' ? 'نافذة إعلان كوش' : `الدور للاعب ${PLAYER_LABELS[current]}`}</strong></div>
+        <div className="deal-state"><span>الموزع <b style={{ color: PLAYER_COLORS[match.dealer] }}>{PLAYER_LABELS[match.dealer]}</b></span><span>التوزيع <b>{match.batch + 1} من ٣ · {match.batch === 2 ? '٥' : '٤'} بطاقات</b></span><span>الدورة <b>{match.cycle}</b></span><span>الدور <b>{PLAYER_LABELS[match.game.currentPlayer]}</b></span></div>
+        <div className="hand-counts">{PLAYERS.map(player => <span key={player} className={match.lastDealt.includes(player) ? 'dealt-now' : ''} style={{ '--seat': PLAYER_COLORS[player] } as CSSProperties}><i />{PLAYER_LABELS[player]} · {match.game.hands[player].length}</span>)}</div>
+        {match.phase === 'koush' && <div className="koush-controls"><div><b>من يعلن أولًا؟</b><small>يُقبل إعلان واحد؛ أو تابع دون إعلان.</small></div>{match.eligibleToDeclare.map(player => <button className="pixel-button secondary" key={player} onClick={() => declareKoushFor(player)}>إعلان كوش · {PLAYER_LABELS[player]}</button>)}<button className="pixel-button primary" onClick={passKoush}>متابعة اللعب</button></div>}
+        {visibleDiscard && <div className="discard-controls"><div><b>لا توجد حركة قانونية</b><small>اختر بطاقة واحدة للتخلص منها وإنهاء الدور.</small></div>{Array.from(new Set(match.game.hands[current])).map(card => <button className="pixel-card discard-card" key={card} onClick={() => discardCard(card)}>{CARD_LABELS[card]}</button>)}</div>}
+      </section>}
+
+      <section className="play-layout" aria-label="لوحة المباراة ومقاعد اللاعبين">
+        {PLAYERS.map(player => <PlayerStation key={player} player={player} state={state} match={match} current={current} mode={mode} privatePlayer={privatePlayer} selectedCard={selectedCard} selectedStone={selectedStone} onSelectStone={setSelectedStone} onCard={rank => toggleCard(rank, player)} className={seatClass[player]} />)}
+        <section className="board-stage pixel-panel">
+          <div className="board-stage-header"><div><span className="eyebrow">ميدان اللعب · 2 × 2</span><h1>{match?.phase === 'complete' ? 'نهاية المباراة' : 'لوحة جاكارو'}</h1></div><div className="board-meta"><span className="eval-meter">تقييم الفريق <b>{evaluation > 0 ? '+' : ''}{evaluation.toFixed(1)}</b></span><span className="engine-depth">ENGINE · 76 CELL ROUTE</span></div></div>
+          <PixelBoard state={state} selectedStone={selectedStone} legalMoves={shownMoves} lastMove={lastMove} winner={match?.phase === 'complete' ? winner : undefined} onPositionClick={onBoardCell} />
+          {notice && <div className="notice-bar" role="status">{notice}</div>}
+          {selected && !match && <div className="manual-stone-bar"><span>الحجر المحدد: <b style={{ color: PLAYER_COLORS[selected.owner] }}>{PLAYER_LABELS[selected.owner]} · {Number(selected.id.split('-')[1]) + 1}</b></span><span>تعديل البورد متاح في الوضع اليدوي فقط.</span></div>}
+        </section>
+      </section>
+
+      <div className="lower-dashboard">
+        <section className="pixel-panel analysis-panel"><PanelHeading index="01" title="النقلات المقترحة" tag="تقييم استرشادي" />
+          {match?.phase === 'complete' ? <div className="empty-pixel">انتهت المباراة · الفائز: {winner === undefined ? 'غير محدد' : `الفريق ${winner + 1}`}<small>ابدأ مباراة جديدة من شريط التحكم.</small></div> : match?.phase === 'koush' ? <div className="empty-pixel">اختر إعلان كوش مؤهلًا أو تابع اللعب لإتاحة الحركات.</div> : privateBlind ? <div className="empty-pixel">الدور لمقعد آخر. بدّل وضع الرؤية أو المقعد لتحليل أوراقه.</div> : candidates.length ? <div className="candidate-list">{candidates.map((candidate, index) => <CandidateCard key={candidate.move.id} candidate={candidate} rank={index} onPlay={record} />)}</div> : <div className="empty-pixel">أدخل أوراق اللاعب في الوضع اليدوي لعرض التحليل.</div>}
+          <div className="score-footnote">التقييم مؤشر تكتيكي استرشادي، وليس ضمانًا للفوز أو ادعاءً بالأمثلية.</div>
+        </section>
+        <section className="pixel-panel legal-panel"><PanelHeading index="02" title="الحركات القانونية" tag={`${shownMoves.length} خيار`} />
+          <div className="legal-toolbar"><span>بطاقة التصفية</span><button className={`filter-pill ${selectedCard === null ? 'active' : ''}`} onClick={() => setSelectedCard(null)}>الكل</button>{[...new Set(currentLegalMoves.map(move => move.card))].map(card => <button className={`filter-pill ${selectedCard === card ? 'active' : ''}`} key={card} onClick={() => setSelectedCard(selectedCard === card ? null : card)}>{CARD_LABELS[card]} <small>{currentLegalMoves.filter(move => move.card === card).length}</small></button>)}</div>
+          {privateBlind ? <div className="empty-pixel compact-empty">الحركات مخفية حتى تختار مقعد اللاعب صاحب الدور.</div> : shownMoves.length ? <><div className="legal-move-list">{shownMoves.slice(0, allMoveOptions ? undefined : 10).map((move, index) => <button key={`${move.id}-${index}`} className="legal-move-option" onClick={() => record(move)}><span className="legal-rank">{CARD_LABELS[move.card]}</span><span className="legal-description">{moveTitle(move)}</span><small>{move.to ? describeLocation(move.to) : move.kind === 'burn' ? 'حرق بطاقة' : 'خيار خاص'}</small><b>←</b></button>)}</div>{shownMoves.length > 10 && <button className="show-all" onClick={() => setAllMoveOptions(value => !value)}>{allMoveOptions ? 'عرض أقل' : `عرض كل الحركات (${shownMoves.length})`}</button>}</> : <div className="empty-pixel compact-empty">لا توجد حركات متاحة لهذا الدور.</div>}
+        </section>
+        <section className="pixel-panel event-panel history-panel"><PanelHeading index="03" title="سجل المباراة" tag={String(movesLog.length)} />
+          <div className="reveal-controls"><select value={revealedInput} disabled={!!match} onChange={event => setRevealedInput(event.target.value as CardRank | 'no' | 'yes')}><option value="no">كشف بطاقة...</option>{RANKS.map(rank => <option key={rank} value={rank}>{CARD_LABELS[rank]}</option>)}</select><select value={revealedPlayer} disabled={!!match} onChange={event => setRevealedPlayer(Number(event.target.value) as Player)}>{PLAYERS.map(player => <option key={player} value={player}>{PLAYER_LABELS[player]}</option>)}</select><button className="pixel-button secondary" disabled={!!match} onClick={recordReveal}>＋ تسجيل</button></div>
+          <div className="event-list">{movesLog.length ? movesLog.map((item, index) => <div className="event-row" key={`${index}-${item.label}`}><span className="event-number">{String(movesLog.length - index).padStart(2, '0')}</span><i style={{ background: PLAYER_COLORS[item.team === 0 ? 0 : 1] }} /><span>{item.label}</span></div>) : <div className="empty-pixel compact-empty">لا توجد أحداث مسجلة.</div>}</div>
+        </section>
+        <section className="pixel-panel probability-panel"><PanelHeading index="04" title="الأوراق المخفية" tag="احتمالات" />
+          {mode === 'visible' ? <p className="quiet-copy">كل الأيدي ظاهرة؛ لا حاجة لتقدير مخفي.</p> : probability && <><p className="quiet-copy">تقديرات احتمالية لامتلاك الخصم رتبةً ما؛ لا تكشف بطاقات مخفية ولا تثبت هويتها.</p><div className="probability-grid">{(['A', 'K', '7', '10', 'J', 'Q'] as CardRank[]).map(rank => <div className="probability-item" key={rank}><b>{CARD_LABELS[rank]}</b>{PLAYERS.filter(player => player !== privatePlayer).map(player => <span key={player}><i style={{ background: PLAYER_COLORS[player] }} />{PLAYER_LABELS[player]}<strong>{Math.round(remaining.byRank[rank].probabilityBySeat[player] * 100)}٪</strong></span>)}</div>)}</div><small className="unseen-count">الأوراق المتبقية في النموذج: {remaining.unseen}</small></>}
+          <button className="text-toggle" onClick={() => setProbability(value => !value)}>{probability ? 'إخفاء التقدير' : 'إظهار التقدير'}</button>
+        </section>
+      </div>
+      <footer className="site-footer"><span>JACKAROO ENGINE <b>PIXEL BUILD</b></span><span>2 ضد 2 · محرك محلي · لا اتصال بالدوري</span><span>كل فعل يمر عبر قواعد المحرك القانونية</span></footer>
+    </main>
+  );
 }
-function CandidateCard({c,rank,onPlay}:{c:Candidate;rank:number;onPlay:(m:Candidate['move'])=>void}){return <article className={`candidate ${rank===0?'best':''}`}><div className="candidate-top"><span className="rank-label">{rank===0?'الأفضل':'الثاني الأفضل'}</span><span className="candidate-eval">{c.score>0?'+':''}{c.score.toFixed(1)}</span></div><div className="move-title">{CARD_LABELS[c.move.card]} <span>·</span> {c.move.kind==='plant'?'زرع حجر':c.move.kind==='clear13'?'مسار الملك':c.move.kind==='split7'?'تقسيم ٧':c.move.kind==='swap'?'تبديل جاك':c.move.kind==='burn'?'حرق عشوائي':c.move.kind==='burnBlocked'?'حرق بسبب الأمان':`تحريك ${c.move.distance}`}</div><p>{c.explanation}</p><div className="consequence-list">{c.consequences.map((x,i)=><span key={i}>↳ {x}</span>)}</div>{c.partnerFollowUp&&<div className="partner-follow">فرصة الشريك التالية: {CARD_LABELS[c.partnerFollowUp.card]}{c.partnerFollowUp.distance?` · ${c.partnerFollowUp.distance} خطوة`:''}</div>}{c.possibleResponses?.length? <div className="possible-response">ردود محتملة (احتمالات رتب، لا كشف لليد): {c.possibleResponses.join('، ')}</div>:null}<button className="play-move" onClick={()=>onPlay(c.move)}>تسجيل النقلة <b>←</b></button></article>}
+
+function PlayerStation({ player, state, match, current, mode, privatePlayer, selectedCard, selectedStone, onSelectStone, onCard, className }: {
+  player: Player; state: GameState; match: MatchState | null; current: Player; mode: 'visible' | 'private'; privatePlayer: Player; selectedCard: CardRank | null; selectedStone: string; onSelectStone: (id: string) => void; onCard: (rank: CardRank) => void; className: string;
+}) {
+  const active = !!match && match.phase !== 'complete' && current === player;
+  const eligible = match?.phase === 'koush' && match.eligibleToDeclare.includes(player);
+  const hidden = !!match && mode === 'private' && privatePlayer !== player;
+  const cards: CardRank[] = match ? match.game.hands[player] : RANKS;
+  const counts = match?.game.hands[player].length ?? state.hands[player].length;
+  const koush = match?.koush.consecutiveNoFaceCard[player] ?? 0;
+  const style = { '--seat': PLAYER_COLORS[player] } as CSSProperties;
+  const playerStones = state.stones.filter(stone => stone.owner === player);
+  return <section className={`player-station pixel-panel ${className} ${active ? 'is-active' : ''} ${eligible ? 'is-eligible' : ''}`} style={style} aria-label={`مقعد ${PLAYER_LABELS[player]}`}>
+    <div className="station-heading"><span className="seat-mark">{player + 1}</span><div><strong>{PLAYER_LABELS[player]}</strong><small>الفريق {TEAMS[player] + 1} · {player % 2 === 0 ? 'مقابل الشريك' : 'شراكة متقابلة'}</small></div><span className="station-card-count">{counts}<small> ورقة</small></span></div>
+    <div className="station-flags">{active && <b className="turn-flag">● الدور الحالي</b>}{match && <span className="koush-counter">كوش {koush}/3</span>}{eligible && <b className="eligible-flag">مؤهل لإعلان كوش</b>}{match?.dealer === player && <span className="dealer-flag">الموزع</span>}</div>
+    <div className={`station-hand cards ${hidden ? 'hand-concealed' : ''}`}>
+      {hidden ? <div className="hand-back" aria-label={`أوراق ${PLAYER_LABELS[player]} مخفية`}><span>▧ ▧ ▧ ▧ ▧</span><small>الأوراق مخفية · غيّر المقعد لعرض يدك</small></div> : cards.length ? cards.map((rank, index) => <button key={`${rank}-${index}`} className={`pixel-card card ${match ? 'live-card' : state.hands[player].includes(rank) ? 'in-hand' : ''} ${selectedCard === rank && current === player ? 'selected-card' : ''}`} onClick={() => onCard(rank)} disabled={!!match && current !== player} title={match ? `تصفية الحركات حسب ${CARD_LABELS[rank]}` : `إضافة أو إزالة ${CARD_LABELS[rank]}`} aria-label={`${CARD_LABELS[rank]} · ${PLAYER_LABELS[player]}`}>{CARD_LABELS[rank]}</button>) : <span className="empty-hand">لا أوراق في اليد</span>}
+    </div>
+    {!match && <div className="station-hint">اختر بطاقة لإضافتها أو إزالتها من اليد.</div>}
+    <div className="station-stones">{playerStones.map((stone, index) => <button type="button" key={stone.id} className={`stone-chip ${selectedStone === stone.id ? 'chosen' : ''}`} disabled={!!match} onClick={() => onSelectStone(stone.id)} aria-label={`اختيار حجر ${PLAYER_LABELS[player]} ${index + 1}`}><i style={{ background: PLAYER_COLORS[player] }} />{index + 1}<small>{stoneLocationLabel(stone.location)}</small></button>)}</div>
+  </section>;
+}
+function PanelHeading({ index, title, tag }: { index: string; title: string; tag: string }) {
+  return <div className="panel-heading"><div><span className="eyebrow">{index} / ENGINE</span><h2>{title}</h2></div><span className={index === '03' ? 'panel-tag count-pill' : 'panel-tag'}>{tag}</span></div>;
+}
+function stoneLocationLabel(location: StoneLocation): string {
+  if (location.kind === 'yard') return 'خارج';
+  if (location.kind === 'track') return location.position === 0 ? 'آمن' : `${location.section + 1}:${location.position}`;
+  if (location.kind === 'safe') return 'آمن';
+  return 'نهاية';
+}
+function CandidateCard({ candidate, rank, onPlay }: { candidate: Candidate; rank: number; onPlay: (move: Move) => void }) {
+  return <article className={`candidate ${rank === 0 ? 'best' : ''}`}><div className="candidate-head"><span>{rank === 0 ? 'الأعلى تقييمًا' : 'بديل قانوني'}</span><b>{candidate.score > 0 ? '+' : ''}{candidate.score.toFixed(1)}</b></div><h3>{CARD_LABELS[candidate.move.card]} · {moveTitle(candidate.move)}</h3><p>{candidate.explanation}</p><div className="candidate-effects">{candidate.consequences.map((effect, index) => <span key={index}>▸ {effect}</span>)}</div><button className="pixel-button play-move" onClick={() => onPlay(candidate.move)}>تنفيذ النقلة <b>←</b></button></article>;
+}
+function moveTitle(move: Move): string {
+  if (move.kind === 'plant') return 'زرع حجر';
+  if (move.kind === 'clear13') return 'حركة الملك ومسح المسار';
+  if (move.kind === 'split7') return `تقسيم ٧ · ${move.segments?.[0].distance}+${move.segments?.[1].distance}`;
+  if (move.kind === 'swap') return 'تبديل جاك';
+  if (move.kind === 'burn') return 'حرق بطاقة';
+  if (move.kind === 'burnBlocked') return 'حرق بسبب الأمان';
+  if (move.kind === 'discard') return 'تخلص من بطاقة';
+  return `تحريك ${move.distance} خطوة`;
+}
+function describeLocation(location: StoneLocation): string {
+  if (location.kind === 'finish') return `نهاية ${PLAYER_LABELS[location.owner]} · ${location.slot + 1}`;
+  if (location.kind === 'safe') return `أمان ${PLAYER_LABELS[location.owner]}`;
+  if (location.kind === 'track') return location.position === 0 ? `أمان ${PLAYER_LABELS[location.section]}` : `المسار ${location.section + 1}:${location.position}`;
+  return 'القاعدة';
+}
+
 export default App;

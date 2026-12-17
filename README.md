@@ -29,7 +29,7 @@ npx vite preview --host 0.0.0.0
 - Koush counters are independent per player and updated from every complete distribution. Receiving Ace/King resets that player's counter even if the card is later burned by a 10; planting also resets it. Declaration preserves that counter but requires the declarer to complete three new consecutive no-Ace/King batches before qualifying again. Declaration windows show all eligible players and accept one declaration. A full reshuffle restarts only later batches with the same dealer, or a fresh 4/4/5 cycle with that dealer after the final batch.
 - Live-match controls prevent direct turn selection, hand editing, board edits, demo injection, history edits, and undo/redo from bypassing the match flow. Hand visibility can be switched between all hands and the selected private seat.
 
-See [`RULES.md`](./RULES.md) for the formal specification, engine mapping, and integration boundaries.
+See [`RULES.md`](./RULES.md) for the formal specification, engine mapping, and integration boundaries. See [`DESIGN_NOTES.md`](./DESIGN_NOTES.md) for the board geometry assumptions and Pixel Art mapping.
 
 ## Architecture
 

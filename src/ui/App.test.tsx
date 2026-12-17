@@ -11,6 +11,13 @@ const click=(element:Element|null)=>{if(!element)throw new Error('Expected UI el
 beforeEach(()=>{container=document.createElement('div');document.body.append(container);root=createRoot(container);act(()=>{root.render(<App/>);});});
 afterEach(()=>{act(()=>root.unmount());container.remove();});
 
+it('renders every engine route coordinate and all private finish slots on the pixel board',()=>{
+ expect(container.querySelectorAll('.track-cell')).toHaveLength(76);
+ expect(container.querySelectorAll('.finish-cell')).toHaveLength(16);
+ for(const player of ['الأحمر','الأزرق','الأخضر','الأسود'])expect(container.querySelector(`[aria-label="${player}، موقع 18"]`)).not.toBeNull();
+ expect(container.querySelector('.pixel-board')).not.toBeNull();
+});
+
 it('manual board edits are undoable and redoable',()=>{
  const small=container.querySelector('.stone-chip small');expect(small?.textContent).toBe('خارج');
  click(container.querySelector('[aria-label="الأحمر، موقع 1"]'));
@@ -31,7 +38,14 @@ it('manual editing cannot place a stone in a foreign or occupied finish slot',()
  expect(container.querySelectorAll('.stone-chip small')[1]?.textContent).toBe('خارج');
 });
 
-it('automatic match mode deals hands and blocks manual turn, hand, and board edits',()=>{click([...container.querySelectorAll('button')].find(button=>button.textContent?.includes('ابدأ التوزيع التلقائي'))??null);expect(container.querySelector('.match-banner')?.textContent).toContain('التوزيع 1 من ٣');const turnSelect=container.querySelector('.toolbar-right select') as HTMLSelectElement;expect(turnSelect.disabled).toBe(true);const card=container.querySelector('.cards .card') as HTMLButtonElement;const wasInHand=card.classList.contains('in-hand');click(card);expect(card.classList.contains('in-hand')).toBe(wasInHand);click(container.querySelector('[aria-label="الأحمر، موقع 1"]'));expect(container.querySelector('.stone-chip small')?.textContent).toBe('خارج');expect([...container.querySelectorAll('button')].some(button=>button.textContent?.includes('تحميل وضع تجريبي'))).toBe(false);});
+it('automatic match mode deals hands and blocks manual turn, hand, and board edits',()=>{
+ click([...container.querySelectorAll('button')].find(button=>button.textContent?.includes('ابدأ التوزيع التلقائي'))??null);
+ expect(container.querySelector('.match-banner')?.textContent).toContain('التوزيع 1 من ٣');
+ const turnSelect=container.querySelector('.toolbar-right select') as HTMLSelectElement;expect(turnSelect.disabled).toBe(true);
+ const card=container.querySelector('.cards .card') as HTMLButtonElement;const wasInHand=card.classList.contains('in-hand');click(card);expect(card.classList.contains('in-hand')).toBe(wasInHand);
+ click(container.querySelector('[aria-label="الأحمر، موقع 1"]'));expect(container.querySelector('.stone-chip small')?.textContent).toBe('خارج');
+ expect([...container.querySelectorAll('button')].some(button=>button.textContent?.includes('تحميل وضع تجريبي'))).toBe(false);
+});
 
 it('recorded card moves appear in game history and undo/redo restores them',()=>{
  click(container.querySelector('[title="إضافة أو إزالة آس"]'));
@@ -42,4 +56,11 @@ it('recorded card moves appear in game history and undo/redo restores them',()=>
  expect(container.querySelector('.history-panel .count-pill')?.textContent).toBe('0');
  click([...container.querySelectorAll('button')].find(button=>button.textContent?.includes('إعادة'))??null);
  expect(container.querySelector('.history-panel .count-pill')?.textContent).toBe('1');
+});
+
+it('sound toggle is available and changes to mute without affecting match state',()=>{
+ const toggle=container.querySelector('.sound-toggle') as HTMLButtonElement;
+ expect(toggle.getAttribute('aria-pressed')).toBe('true');
+ click(toggle);
+ expect(container.querySelector('.sound-toggle')?.getAttribute('aria-pressed')).toBe('false');
 });
