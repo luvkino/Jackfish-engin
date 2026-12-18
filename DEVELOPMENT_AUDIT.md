@@ -45,4 +45,4 @@ Packages reviewed from npm metadata on 2026-12-17:
 ## Remaining verification limits
 
 - Reference-board pixel geometry cannot be confirmed without accessible video frames; current documented geometry is an explicit approximation while preserving all 76 engine cells and four private finish paths.
-- The current public Vercel production alias had previously served the application, but this code pass must be redeployed and its resulting alias checked before these newer UI/font changes can be considered live.
+- The updated production deployment `dpl_JMGFg4hgL26p3MoX9zBhJ4q626Ss` is `READY` for commit `2c726dc598978367fbf4b53bbe3cde627e5146b8`. The public canonical alias `https://jackfish-engin.vercel.app/` was fetched after promotion and returned the updated title and rendered Jackaroo UI. The deployment-specific URL redirects to Vercel login (deployment protection); use the public canonical alias. This fetch confirms published page content, not pointer-driven game completion or visual layout in a real browser.

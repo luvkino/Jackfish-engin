@@ -42,4 +42,4 @@ See [`RULES.md`](./RULES.md) for the formal specification, engine mapping, and i
 
 ## Validation status
 
-Run `npm test` for the automated engine and UI suite and `npm run build` for strict TypeScript checking plus the production bundle. Confirmed dealing rules and active-match guardrails are covered by engine and UI tests.
+Run `npm test` for the automated engine and jsdom UI suite and `npm run build` for strict TypeScript checking plus the production bundle. At the latest validation, 89/89 tests passed; the suite includes 30 seeded full-match simulations and UI-driven completion of a deal. `npm audit` reported zero vulnerabilities. No real Chromium/Playwright or physical-device viewport run is claimed in this environment; see [`DEVELOPMENT_AUDIT.md`](./DEVELOPMENT_AUDIT.md) for tool decisions, deployment status, and verification limits.
