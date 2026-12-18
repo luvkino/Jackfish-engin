@@ -137,7 +137,13 @@ function App() {
     if (match.phase !== 'playing' || privateBlind) return;
     const matches = shownMoves.filter(move => (move.to && sameLocation(move.to, location)) || (move.swapTo && sameLocation(move.swapTo, location)) || move.segments?.some(segment => sameLocation(segment.to, location)));
     const distinct = [...new Map(matches.map(move => [move.id, move])).values()];
-    if (distinct.length) { setSelectedCard(distinct[0].card); setNotice('تم تحديد البطاقة؛ اختر النقلة من قائمة الحركات القانونية لتأكيدها.'); return; }
+    if (distinct.length === 1) { record(distinct[0]); return; }
+    if (distinct.length > 1) {
+      const ranks = new Set(distinct.map(move => move.card));
+      if (ranks.size === 1) setSelectedCard(distinct[0].card);
+      setNotice(ranks.size === 1 ? 'توجد أكثر من حركة قانونية إلى هذه الخانة؛ اختر الحجر والحركة بدقة من القائمة.' : 'توجد بطاقات مختلفة تصل إلى هذه الخانة؛ اختر الحركة المقصودة من القائمة.');
+      return;
+    }
     setNotice('هذه الخانة ليست وجهة قانونية للحركة المحددة.');
   };
   const toggleCard = (rank: CardRank, player: Player) => {

@@ -1,3 +1,4 @@
+import { type KeyboardEvent } from 'react';
 import { PLAYER_COLORS, PLAYER_LABELS, type GameState, type Move, type Player, type StoneLocation } from '../engine/types';
 import { sameLocation } from '../engine/types';
 
@@ -76,6 +77,12 @@ export default function PixelBoard({ state, selectedStone, legalMoves, lastMove,
   const route = SEATS.flatMap(section => Array.from({ length: 19 }, (_, position) => boardTrackPoint(section, position)));
   const routePath = `${route.map((point, index) => `${index ? 'L' : 'M'}${point.x},${point.y}`).join(' ')} Z`;
   const current = state.currentPlayer;
+  const activateCell = (event: KeyboardEvent<SVGGElement>, location: StoneLocation) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      onPositionClick(location);
+    }
+  };
 
   return (
     <div className="pixel-board-frame">
@@ -116,7 +123,7 @@ export default function PixelBoard({ state, selectedStone, legalMoves, lastMove,
           const highlighted = highlights.has(item.key);
           const occupied = state.stones.some(stone => stone.location.kind === 'finish' && stone.location.owner === owner && stone.location.slot === item.slot);
           return (
-            <g key={item.key} className={`board-cell finish-cell ${highlighted ? 'is-legal' : ''}`} onClick={() => onPositionClick(item.location)} role="button" tabIndex={0} aria-label={`مسار نهاية ${PLAYER_LABELS[owner]}، خانة ${(item.slot ?? 0) + 1}`}>
+            <g key={item.key} className={`board-cell finish-cell ${highlighted ? 'is-legal' : ''}`} onClick={() => onPositionClick(item.location)} onKeyDown={event => activateCell(event, item.location)} role="button" tabIndex={0} aria-label={`مسار نهاية ${PLAYER_LABELS[owner]}، خانة ${(item.slot ?? 0) + 1}`}>
               <rect x={point.x - 11} y={point.y - 11} width="23" height="23" fill="#080d13" transform="translate(3 3)" />
               <rect x={point.x - 11} y={point.y - 11} width="23" height="23" fill={occupied ? PLAYER_COLORS[owner] : '#20352e'} stroke={highlighted ? '#fff3b0' : PLAYER_COLORS[owner]} strokeWidth="3" shapeRendering="crispEdges" />
               <rect x={point.x - 6} y={point.y - 6} width="11" height="11" fill={occupied ? '#fff0b3' : '#95a18c'} opacity=".75" shapeRendering="crispEdges" />
@@ -135,7 +142,7 @@ export default function PixelBoard({ state, selectedStone, legalMoves, lastMove,
           const safe = position === 0;
           const playerTurn = current === owner;
           return (
-            <g key={item.key} className={`board-cell track-cell ${safe ? 'safe-cell' : ''} ${highlighted ? 'is-legal' : ''}`} onClick={() => onPositionClick(item.location)} role="button" tabIndex={0} aria-label={`${PLAYER_LABELS[owner]}، موقع ${position}`}>
+            <g key={item.key} className={`board-cell track-cell ${safe ? 'safe-cell' : ''} ${highlighted ? 'is-legal' : ''}`} onClick={() => onPositionClick(item.location)} onKeyDown={event => activateCell(event, item.location)} role="button" tabIndex={0} aria-label={`${PLAYER_LABELS[owner]}، موقع ${position}`}>
               <rect x={point.x - 10} y={point.y - 10} width="21" height="21" fill="#071014" transform="translate(3 3)" />
               <rect x={point.x - 10} y={point.y - 10} width="21" height="21" fill={safe ? '#dfc56d' : 'url(#pixel-track)'} stroke={highlighted ? '#fff4b6' : safe ? PLAYER_COLORS[owner] : '#28302a'} strokeWidth={safe || highlighted ? 3 : 2} shapeRendering="crispEdges" />
               {safe && <path d={`M${point.x - 5} ${point.y}h10M${point.x} ${point.y - 5}v10`} stroke="#463817" strokeWidth="2" shapeRendering="crispEdges" />}

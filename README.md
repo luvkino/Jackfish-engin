@@ -21,7 +21,7 @@ npx vite preview --host 0.0.0.0
 
 ## Current capabilities
 
-- Arabic RTL responsive interface, interactive 76-point board with four private finish lanes, four color-coded seats with opposite-seat teams, two visibility modes, stone placement and manual analysis tools outside live matches, move recording, history, undo/redo, and reset.
+- Arabic RTL responsive interface, interactive 76-point board with four private finish lanes, four color-coded seats with opposite-seat teams, two visibility modes, stone placement and manual analysis tools outside live matches, move recording, history, undo/redo, and reset. In live matches, clicking a unique legal destination executes it immediately; ambiguous choices are resolved from the legal-move list. Board cells also support Enter/Space keyboard activation.
 - Confirmed legal actions implemented: Ace/King planting; ordinary movement; 4 backward on the outer track but not in the finish lane; 5 movement for any player's stone; King clears ordinary track stones on its 13-step route but never safe or finish-lane stones; Jack exchanges eligible stone positions without capture and cannot move a stone into another player's finish lane; and 10 burns one random card from the player immediately to the current player's right. Teammates occupy opposite seats. Safe squares are movement destinations, including across the 18→0→1 section boundary; planting on an occupied own safe square removes its occupant. Captured, King-cleared, and displaced stones return to their owner's yard and may be replanted. The owner-section position-17 exit and private finish-lane movement are implemented: only the lane owner can enter, occupied destinations block landing, finish stones are never captured or displaced, and finish-lane stones may jump occupied intermediate slots. Overshooting slot 3 is illegal. A 7 may be split across two distinct stones when both parts are legal.
 - Team-oriented static evaluation with opposite seats assigned as teammates. Visible-hand search evaluates a move and one available reply; private-hand analysis uses a clearly identified heuristic risk adjustment.
 - Private-hand rank estimates use a 52-card / four-copies-per-rank pool and hypergeometric marginal probabilities from the entered hand, recorded plays, and estimated opponent hand sizes. These are probability estimates, not revealed card identities.
@@ -38,7 +38,7 @@ See [`RULES.md`](./RULES.md) for the formal specification, engine mapping, and i
 - `src/engine/match.ts` — distribution helpers and Koush state.
 - `src/engine/probability.ts` — hidden rank counts and hypergeometric marginals.
 - `src/engine/analyze.ts` — team evaluation, one-reply search, tactical risk estimates.
-- `src/ui/` — Arabic RTL interface and styling.
+- `src/ui/` — Arabic RTL interface, styles, engine-linked pixel board, and local Web Audio cues. IBM Plex font subsets are bundled locally under the OFL-1.1 license; the production UI makes no Google Fonts request.
 
 ## Validation status
 

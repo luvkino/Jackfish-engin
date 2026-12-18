@@ -8,6 +8,7 @@ Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});
 let container:HTMLDivElement;
 let root:Root;
 const click=(element:Element|null)=>{if(!element)throw new Error('Expected UI element was not rendered');act(()=>{element.dispatchEvent(new MouseEvent('click',{bubbles:true}));});};
+const press=(element:Element|null,key:string)=>{if(!(element instanceof HTMLElement||element instanceof SVGElement))throw new Error('Expected keyboard-operable UI element was not rendered');act(()=>{(element as HTMLElement).focus();element.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));});};
 beforeEach(()=>{container=document.createElement('div');document.body.append(container);root=createRoot(container);act(()=>{root.render(<App/>);});});
 afterEach(()=>{act(()=>root.unmount());container.remove();});
 
@@ -28,6 +29,12 @@ it('manual board edits are undoable and redoable',()=>{
  expect(container.querySelector('.stone-chip small')?.textContent).toBe('1:1');
 });
 
+it('pixel board cells support keyboard activation as well as pointer input',()=>{
+ const firstCell=container.querySelector('[aria-label="الأحمر، موقع 1"]');
+ press(firstCell,'Enter');
+ expect(container.querySelector('.stone-chip small')?.textContent).toBe('1:1');
+});
+
 it('manual editing cannot place a stone in a foreign or occupied finish slot',()=>{
  click(container.querySelector('[aria-label="مسار نهاية الأزرق، خانة 1"]'));
  expect(container.querySelector('.stone-chip small')?.textContent).toBe('خارج');
@@ -45,6 +52,22 @@ it('automatic match mode deals hands and blocks manual turn, hand, and board edi
  const card=container.querySelector('.cards .card') as HTMLButtonElement;const wasInHand=card.classList.contains('in-hand');click(card);expect(card.classList.contains('in-hand')).toBe(wasInHand);
  click(container.querySelector('[aria-label="الأحمر، موقع 1"]'));expect(container.querySelector('.stone-chip small')?.textContent).toBe('خارج');
  expect([...container.querySelectorAll('button')].some(button=>button.textContent?.includes('تحميل وضع تجريبي'))).toBe(false);
+});
+
+it('plays legal moves and required discards through a full deal before dealing the next batch',()=>{
+ click([...container.querySelectorAll('button')].find(button=>button.textContent?.includes('ابدأ التوزيع التلقائي'))??null);
+ expect(container.querySelector('.match-banner .deal-state')?.textContent).toContain('1 من ٣');
+ for(let turn=0;turn<32&&container.querySelector('.match-banner .deal-state')?.textContent?.includes('1 من ٣');turn++){
+  const koushPass=[...container.querySelectorAll('.koush-controls button')].find(button=>button.textContent?.includes('متابعة اللعب'));
+  if(koushPass){click(koushPass);continue;}
+  const legal=container.querySelector('.legal-move-option');
+  if(legal){click(legal);continue;}
+  const discard=container.querySelector('.discard-controls .discard-card');
+  if(discard){click(discard);continue;}
+  throw new Error('Expected an available legal move or forced discard for the active player');
+ }
+ expect(container.querySelector('.match-banner .deal-state')?.textContent).toContain('2 من ٣');
+ expect(container.querySelector('.match-banner')?.textContent).not.toContain('انتهت المباراة');
 });
 
 it('recorded card moves appear in game history and undo/redo restores them',()=>{
