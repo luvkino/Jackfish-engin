@@ -1,4 +1,4 @@
-import { cloneState, isSafeLocation, sameLocation, type CardRank, type GameState, type Move, type MoveSegment, type Player, type RuleConfig, type Stone, type StoneLocation } from './types';
+import { cardInstanceId, cardRank, cloneState, isSafeLocation, sameLocation, type CardRank, type GameState, type Move, type MoveSegment, type Player, type RuleConfig, type Stone, type StoneLocation } from './types';
 
 /** Clockwise route contains all 76 cells: positions 0..18 in each of four sections. Safe cells are stoppable but protected. */
 export const nextTrackCell = (section: Player, position: number, direction: 1|-1): Extract<StoneLocation,{kind:'track'}> => {
@@ -47,18 +47,18 @@ const applySegment=(state:GameState,segment:MoveSegment):void=>{
   for(const victim of state.stones.filter(s=>segment.captured.includes(s.id)))victim.location={kind:'yard'};
   const moving=state.stones.find(s=>s.id===segment.stoneId);if(moving)moving.location={...segment.to};
 };
-const makeId=(card:CardRank,kind:string,stone:string|undefined,to:StoneLocation|undefined,d:number,extra='')=>`${card}:${kind}:${stone??''}:${to?locationKey(to):''}:${d}:${extra}`;
+const makeId=(card:CardRank,kind:string,stone:string|undefined,to:StoneLocation|undefined,d:number,extra='',cardId?:string)=>`${card}:${kind}:${stone??''}:${to?locationKey(to):''}:${d}:${extra}:card=${cardId??'legacy'}`;
 
 export const seatImmediatelyRight = (player:Player):Player => ((player+3)%4) as Player;
 
 export function legalMoves(state:GameState, actor:Player=state.currentPlayer, config:RuleConfig={}):Move[] {
   const moves:Move[]=[];const hand=state.hands[actor];
-  const addPlant=(card:CardRank)=>{
+  const addPlant=(card:CardRank,cardId?:string)=>{
     for(const stone of state.stones.filter(s=>s.owner===actor&&s.location.kind==='yard')){
       const to:StoneLocation={kind:'track',section:actor,position:0};
       // Owner planting is the confirmed exception: it removes any existing occupant of their safe square.
       const captured=occupancy(state.stones,to).filter(s=>s.id!==stone.id).map(s=>s.id);
-      moves.push({id:makeId(card,'plant',stone.id,to,0),card,kind:'plant',actor,stoneId:stone.id,from:stone.location,to,path:[],captured,cleared:[],distance:0,note:captured.length?'زرع حجر على مربع الأمان وإخراج شاغله.':'زرع حجر على مربع الأمان.'});
+      moves.push({id:makeId(card,'plant',stone.id,to,0,'',cardId),card,cardId,kind:'plant',actor,stoneId:stone.id,from:stone.location,to,path:[],captured,cleared:[],distance:0,note:captured.length?'زرع حجر على مربع الأمان وإخراج شاغله.':'زرع حجر على مربع الأمان.'});
     }
   };
   const jackEligible=(stone:Stone)=>{
@@ -66,9 +66,10 @@ export function legalMoves(state:GameState, actor:Player=state.currentPlayer, co
     if(stone.location.kind==='track'&&stone.location.position===0)return stone.owner===actor&&stone.location.section===actor;
     return true;
   };
-  for(const card of hand){
+  for(const cardEntry of hand){
+    const card=cardRank(cardEntry),cardId=cardInstanceId(cardEntry);
     let blockedSafeEntry=false;
-    if(card==='A'||card==='K')addPlant(card);
+    if(card==='A'||card==='K')addPlant(card,cardId);
     if(card==='J'){
       const eligible=state.stones.filter(jackEligible);
       for(let i=0;i<eligible.length;i++)for(let j=i+1;j<eligible.length;j++){
@@ -77,7 +78,7 @@ export function legalMoves(state:GameState, actor:Player=state.currentPlayer, co
         if(first.location.kind==='finish'&&first.location.owner!==second.owner)continue;
         if(second.location.kind==='finish'&&second.location.owner!==first.owner)continue;
         const detail=`${second.id}:${locationKey(second.location)}`;
-        moves.push({id:makeId(card,'swap',first.id,second.location,0,detail),card,kind:'swap',actor,stoneId:first.id,from:first.location,to:second.location,swapStoneId:second.id,swapFrom:second.location,swapTo:first.location,path:[],captured:[],cleared:[],distance:0,note:`تبديل موضعي الحجرين ${first.id} و${second.id} دون إخراج أيٍّ منهما.`});
+        moves.push({id:makeId(card,'swap',first.id,second.location,0,detail,cardId),card,cardId,kind:'swap',actor,stoneId:first.id,from:first.location,to:second.location,swapStoneId:second.id,swapFrom:second.location,swapTo:first.location,path:[],captured:[],cleared:[],distance:0,note:`تبديل موضعي الحجرين ${first.id} و${second.id} دون إخراج أيٍّ منهما.`});
       }
     }
     if(card==='7'){
@@ -90,14 +91,14 @@ export function legalMoves(state:GameState, actor:Player=state.currentPlayer, co
           const secondSegment=movementSegment(afterFirst,secondStone,7-firstDistance);if(!secondSegment)continue;
           const segments=[firstSegment,secondSegment];const captured=Array.from(new Set(segments.flatMap(x=>x.captured)));
           const detail=`${first.id}:${firstDistance}:${locationKey(firstSegment.to)}:${second.id}:${7-firstDistance}:${locationKey(secondSegment.to)}`;
-          moves.push({id:makeId(card,'split7',first.id,firstSegment.to,7,detail),card,kind:'split7',actor,path:segments.flatMap(x=>x.path),captured,cleared:[],distance:7,segments,note:`تقسيم ٧ بين حجرين: ${firstDistance} و${7-firstDistance}؛ كل حركة قانونية.`});
+          moves.push({id:makeId(card,'split7',first.id,firstSegment.to,7,detail,cardId),card,cardId,kind:'split7',actor,path:segments.flatMap(x=>x.path),captured,cleared:[],distance:7,segments,note:`تقسيم ٧ بين حجرين: ${firstDistance} و${7-firstDistance}؛ كل حركة قانونية.`});
         }
       }
     }
     if(card==='10'){
       const target=seatImmediatelyRight(actor);
-      if(config.hiddenHands){if(state.playedBy[target].length+state.unknownPlayedBy[target]<13)moves.push({id:makeId(card,'burn',undefined,undefined,0,`${target}:random-hidden`),card,kind:'burn',actor,path:[],captured:[],cleared:[],distance:0,burnTarget:target,hiddenBurn:true,note:`يحرق لاعب ١٠ بطاقة عشوائية من يد اللاعب ${target}؛ رتبتها مخفية.`});}
-      else if(state.hands[target].length>0)moves.push({id:makeId(card,'burn',undefined,undefined,0,`${target}:random`),card,kind:'burn',actor,path:[],captured:[],cleared:[],distance:0,burnTarget:target,note:`يحرق لاعب ١٠ بطاقة عشوائية من يد اللاعب ${target}.`});
+      if(config.hiddenHands){if(state.playedBy[target].length+state.unknownPlayedBy[target]<13)moves.push({id:makeId(card,'burn',undefined,undefined,0,`${target}:random-hidden`,cardId),card,cardId,kind:'burn',actor,path:[],captured:[],cleared:[],distance:0,burnTarget:target,hiddenBurn:true,note:`يحرق لاعب ١٠ بطاقة عشوائية من يد اللاعب ${target}؛ رتبتها مخفية.`});}
+      else if(state.hands[target].length>0)moves.push({id:makeId(card,'burn',undefined,undefined,0,`${target}:random`,cardId),card,cardId,kind:'burn',actor,path:[],captured:[],cleared:[],distance:0,burnTarget:target,note:`يحرق لاعب ١٠ بطاقة عشوائية من يد اللاعب ${target}.`});
     }
     const distances: Array<{d:number;kind:'move'|'clear13';dir:1|-1}> = card==='A'?[{d:1,kind:'move',dir:1},{d:11,kind:'move',dir:1}]:card==='K'?[{d:13,kind:'clear13',dir:1}]:card==='4'?[{d:4,kind:'move',dir:-1}]:card==='5'?[{d:5,kind:'move',dir:1}]:card==='6'?[{d:6,kind:'move',dir:1}]:card==='7'?[{d:7,kind:'move',dir:1}]:card==='8'?[{d:8,kind:'move',dir:1}]:card==='9'?[{d:9,kind:'move',dir:1}]:card==='10'?[{d:10,kind:'move',dir:1}]:card==='J'?[]:card==='Q'?[{d:12,kind:'move',dir:1}]:card==='2'?[{d:2,kind:'move',dir:1}]:card==='3'?[{d:3,kind:'move',dir:1}]:[];
     const owners:Player[]=card==='5'?[0,1,2,3]:[actor];
@@ -109,9 +110,9 @@ export function legalMoves(state:GameState, actor:Player=state.currentPlayer, co
       const cleared=kind==='clear13'?Array.from(new Set(path.flatMap(loc=>loc.kind==='finish'?[]:occupancy(state.stones,loc).filter(s=>s.id!==stone.id&&!isSafeLocation(loc)).map(s=>s.id)))):[];
       if(!canOccupy(state,to,stone)){if(to.kind==='track'&&to.position===0&&occupancy(state.stones,to).some(s=>s.id!==stone.id))blockedSafeEntry=true;continue;}
       const captured=kind==='clear13'?cleared:to.kind==='finish'?[]:occupancy(state.stones,to).filter(s=>s.id!==stone.id&&!isSafeLocation(to)).map(s=>s.id);
-      moves.push({id:makeId(card,kind,stone.id,to,d),card,kind,actor,stoneId:stone.id,from:stone.location,to,path,captured,cleared,distance:d,note:kind==='clear13'?`تحريك ١٣ مع إزالة كل الأحجار على المسار عدا مربعات الأمان (${cleared.length} إزالة).`:`تحريك ${d} خطوة${captured.length?` مع إخراج حجر (${captured.length})`:''}.`});
+      moves.push({id:makeId(card,kind,stone.id,to,d,'',cardId),card,cardId,kind,actor,stoneId:stone.id,from:stone.location,to,path,captured,cleared,distance:d,note:kind==='clear13'?`تحريك ١٣ مع إزالة كل الأحجار على المسار عدا مربعات الأمان (${cleared.length} إزالة).`:`تحريك ${d} خطوة${captured.length?` مع إخراج حجر (${captured.length})`:''}.`});
     }
-    if(blockedSafeEntry)moves.push({id:makeId(card,'burnBlocked',undefined,undefined,0),card,kind:'burnBlocked',actor,path:[],captured:[],cleared:[],distance:0,note:'حرق البطاقة لأن خانة الأمان المقصودة مشغولة.'});
+    if(blockedSafeEntry)moves.push({id:makeId(card,'burnBlocked',undefined,undefined,0,'',cardId),card,cardId,kind:'burnBlocked',actor,path:[],captured:[],cleared:[],distance:0,note:'حرق البطاقة لأن خانة الأمان المقصودة مشغولة.'});
     // Split-7 is handled above; Jack swaps are generated from the confirmed pair eligibility rules.
   }
   return moves;
@@ -119,14 +120,16 @@ export function legalMoves(state:GameState, actor:Player=state.currentPlayer, co
 
 export function applyMove(state:GameState,move:Move,random=Math.random):GameState {
   if(move.actor!==state.currentPlayer)throw new Error('Move actor is not current player');
-  const next=cloneState(state);const cardIndex=next.hands[move.actor].indexOf(move.card);if(cardIndex<0)throw new Error('Card is not in actor hand');
-  next.hands[move.actor].splice(cardIndex,1);
+  const next=cloneState(state);const cardIndex=move.cardId?next.hands[move.actor].findIndex(entry=>cardInstanceId(entry)===move.cardId):next.hands[move.actor].findIndex(entry=>cardRank(entry)===move.card);if(cardIndex<0||cardRank(next.hands[move.actor][cardIndex])!==move.card)throw new Error('Card instance is not in actor hand');
+  const playedInstance=next.hands[move.actor].splice(cardIndex,1)[0];
+  if(cardInstanceId(playedInstance))next.playedCardIds.push(cardInstanceId(playedInstance)!);
   let burnedRank=move.burnRank;
   if(move.kind==='burn'&&move.burnTarget!==undefined){
-    const targetHand=next.hands[move.burnTarget];
-    if(move.hiddenBurn){if(targetHand.length){const index=Math.min(targetHand.length-1,Math.max(0,Math.floor(random()*targetHand.length)));targetHand.splice(index,1);}}
-    else if(burnedRank){const i=targetHand.indexOf(burnedRank);if(i>=0)targetHand.splice(i,1);}
-    else if(targetHand.length){const index=Math.min(targetHand.length-1,Math.max(0,Math.floor(random()*targetHand.length)));burnedRank=targetHand.splice(index,1)[0];}
+    const targetHand=next.hands[move.burnTarget];let removed:typeof targetHand[number]|undefined;
+    if(move.hiddenBurn){if(targetHand.length){const index=Math.min(targetHand.length-1,Math.max(0,Math.floor(random()*targetHand.length)));removed=targetHand.splice(index,1)[0];}}
+    else if(burnedRank){const index=targetHand.findIndex(entry=>cardRank(entry)===burnedRank);if(index>=0)removed=targetHand.splice(index,1)[0];}
+    else if(targetHand.length){const index=Math.min(targetHand.length-1,Math.max(0,Math.floor(random()*targetHand.length)));removed=targetHand.splice(index,1)[0];burnedRank=cardRank(removed);}
+    const removedId=removed?cardInstanceId(removed):undefined;if(removedId)next.playedCardIds.push(removedId);
   }
   if(move.kind==='split7'&&move.segments){for(const segment of move.segments)applySegment(next,segment);}
   else if(move.kind==='swap'&&move.stoneId&&move.swapStoneId&&move.from&&move.swapFrom){

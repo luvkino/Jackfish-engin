@@ -1,9 +1,9 @@
-import { CARD_RANKS, type CardRank, type Player } from './types';
+import { CARD_RANKS, cardRank, type CardEntry, type CardRank, type Player } from './types';
 export interface HiddenCardEstimate { unseen:number; byRank:Record<CardRank,{count:number;probabilityBySeat:Record<Player,number>}>; }
 /** Hypergeometric probability based only on the player's hand, explicitly revealed discards and hand sizes. */
-export function estimateHiddenCards(myHand:CardRank[],revealed:CardRank[],opponentHandSizes:Record<Player,number>,myPlayer:Player,unknownRemoved=0):HiddenCardEstimate {
+export function estimateHiddenCards(myHand:CardEntry[],revealed:CardRank[],opponentHandSizes:Record<Player,number>,myPlayer:Player,unknownRemoved=0):HiddenCardEstimate {
  const counts=Object.fromEntries(CARD_RANKS.map(r=>[r,4])) as Record<CardRank,number>;
- for(const card of [...myHand,...revealed])counts[card]=Math.max(0,counts[card]-1);
+ for(const card of [...myHand.map(cardRank),...revealed])counts[card]=Math.max(0,counts[card]-1);
  const knownUnseen=Object.values(counts).reduce((a,b)=>a+b,0);const unseen=Math.max(0,knownUnseen-unknownRemoved);
  if(unknownRemoved>0&&knownUnseen>0)for(const rank of CARD_RANKS)counts[rank]*=unseen/knownUnseen;
  const byRank={} as HiddenCardEstimate['byRank'];

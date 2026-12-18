@@ -45,6 +45,14 @@ it('manual editing cannot place a stone in a foreign or occupied finish slot',()
  expect(container.querySelectorAll('.stone-chip small')[1]?.textContent).toBe('خارج');
 });
 
+it('manual hands show separately identified duplicate cards and remove only the selected copy',()=>{
+ const ace=container.querySelector('[title="إضافة أو إزالة آس"]');click(ace);click(ace);
+ const copies=[...container.querySelectorAll('.card-instance-remove[aria-label="حذف نسخة آس"]')];expect(copies).toHaveLength(2);
+ const ids=copies.map(card=>card.getAttribute('data-card-id'));expect(ids[0]).not.toBe(ids[1]);
+ click(copies[0]);
+ const remaining=[...container.querySelectorAll('.card-instance-remove[aria-label="حذف نسخة آس"]')];expect(remaining).toHaveLength(1);expect(remaining[0].getAttribute('data-card-id')).toBe(ids[1]);
+});
+
 it('automatic match mode deals hands and blocks manual turn, hand, and board edits',()=>{
  click([...container.querySelectorAll('button')].find(button=>button.textContent?.includes('ابدأ التوزيع التلقائي'))??null);
  expect(container.querySelector('.match-banner')?.textContent).toContain('التوزيع 1 من ٣');

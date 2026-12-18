@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { applyMove, legalMoves } from './rules';
 import { evaluateTeam } from './analyze';
 import { applyMatchMove, advanceDeal, continueAfterKoushWindow, dealOrder, declareMatchKoush, discardUnplayableCard, firstPlayerAfterDealer, newDeck, rotateDealer, startMatch, winningTeam, type MatchState } from './match';
-import { TEAMS, type CardRank, type Move, type Player } from './types';
+import { TEAMS, cardInstanceId, cardRank, type Move, type Player } from './types';
 
 const players = [0, 1, 2, 3] as Player[];
 function seededRandom(seed: number) {
@@ -13,8 +13,11 @@ function checkCards(match: MatchState) {
   const known = [...match.deck, ...Object.values(match.game.hands).flat(), ...match.game.playedCards];
   const unknown = Object.values(match.game.unknownPlayedBy).reduce((sum, count) => sum + count, 0);
   expect(known.length + unknown).toBe(52);
-  for (const rank of new Set(newDeck())) expect(known.filter(card => card === rank).length).toBeLessThanOrEqual(4);
-  if (!unknown) for (const rank of new Set(newDeck())) expect(known.filter(card => card === rank)).toHaveLength(4);
+  for (const rank of new Set(newDeck())) expect(known.filter(card => cardRank(card) === rank).length).toBeLessThanOrEqual(4);
+  if (!unknown) for (const rank of new Set(newDeck())) expect(known.filter(card => cardRank(card) === rank)).toHaveLength(4);
+  const ids = [...match.deck, ...Object.values(match.game.hands).flat()].map(card => typeof card === 'string' ? undefined : card.id).filter((id): id is string => !!id);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(new Set(match.game.playedCardIds).size).toBe(match.game.playedCardIds.length);
 }
 function checkDeal(match: MatchState) {
   const schedule = dealOrder(match.dealer)[match.batch];
@@ -81,7 +84,7 @@ it('completes 30 seeded end-to-end matches while conserving cards and respecting
           consumedBurn = chosen.kind === 'burn';
           match = applyMatchMove(match, chosen, random);
         } else {
-          match = discardUnplayableCard(match, match.game.hands[actor][0] as CardRank, random);
+          match = discardUnplayableCard(match, cardRank(match.game.hands[actor][0]), random, cardInstanceId(match.game.hands[actor][0]));
         }
         turns++;
         totalTurns++;

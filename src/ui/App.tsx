@@ -1,9 +1,9 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useMemo, useRef, useState, type CSSProperties } from 'react';
 import { analyze, evaluateTeam, type Candidate } from '../engine/analyze';
 import { estimateHiddenCards } from '../engine/probability';
 import { applyMove, legalMoves } from '../engine/rules';
 import { applyMatchMove, continueAfterKoushWindow, declareMatchKoush, discardUnplayableCard, startMatch, winningTeam, type MatchState } from '../engine/match';
-import { CARD_LABELS, CARD_RANKS, initialState, PLAYER_COLORS, PLAYER_LABELS, sameLocation, TEAMS, type CardRank, type GameState, type Move, type Player, type RuleConfig, type StoneLocation } from '../engine/types';
+import { cardInstanceId, cardRank, CARD_LABELS, CARD_RANKS, createCardInstance, initialState, PLAYER_COLORS, PLAYER_LABELS, sameLocation, TEAMS, type CardEntry, type CardRank, type GameState, type Move, type Player, type RuleConfig, type StoneLocation } from '../engine/types';
 import PixelBoard from './PixelBoard';
 import { playGameSound } from './sound';
 
@@ -19,6 +19,8 @@ function App() {
   const [privatePlayer, setPrivatePlayer] = useState<Player>(0);
   const [selectedStone, setSelectedStone] = useState('0-0');
   const [selectedCard, setSelectedCard] = useState<CardRank | null>(null);
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const manualCardSerial = useRef(0);
   const [movesLog, setMovesLog] = useState<GameEvent[]>([]);
   const [history, setHistory] = useState<{ state: GameState; log: GameEvent[] }[]>([]);
   const [future, setFuture] = useState<{ state: GameState; log: GameEvent[] }[]>([]);
@@ -42,7 +44,7 @@ function App() {
     if (match?.phase === 'complete' || match?.phase === 'koush' || privateBlind) return [];
     return legalMoves(state, current, config);
   }, [state, current, mode, privatePlayer, match?.phase, privateBlind]);
-  const shownMoves = selectedCard ? currentLegalMoves.filter(move => move.card === selectedCard) : currentLegalMoves;
+  const shownMoves = selectedCardId ? currentLegalMoves.filter(move => move.cardId === selectedCardId) : selectedCard ? currentLegalMoves.filter(move => move.card === selectedCard) : currentLegalMoves;
   const handSizes = PLAYERS.reduce((result, player) => ({
     ...result,
     [player]: match ? match.game.hands[player].length : Math.max(0, 13 - state.playedBy[player].length - state.unknownPlayedBy[player]),
@@ -71,7 +73,7 @@ function App() {
     setMatch(next);
     setState(next.game);
     setMovesLog([{ label: `بدء المباراة · التوزيع ${next.batch + 1} · الموزع ${PLAYER_LABELS[next.dealer]}`, team: TEAMS[next.game.currentPlayer] }]);
-    setHistory([]); setFuture([]); setSelectedCard(null); setLastMove(undefined); setNotice('');
+    setHistory([]); setFuture([]); setSelectedCard(null); setSelectedCardId(null); setLastMove(undefined); setNotice('');
     playGameSound('deal', soundOn);
   };
   const record = (move: Candidate['move'] | Move) => {
@@ -80,7 +82,7 @@ function App() {
     if (match) {
       try {
         const next = applyMatchMove(match, found, Math.random, config);
-        setMatch(next); setSelectedCard(null); setNotice(''); flashMove(found);
+        setMatch(next); setSelectedCard(null); setSelectedCardId(null); setNotice(''); flashMove(found);
         commit(next.game, `${PLAYER_LABELS[current]} · ${CARD_LABELS[found.card]} · ${found.note}${next.batch !== match.batch ? ' · التوزيع التالي' : ''}`);
         if (next.phase === 'complete') playGameSound('victory', soundOn);
         else if (found.captured.length || found.cleared.length || found.kind === 'swap') playGameSound('capture', soundOn);
@@ -99,7 +101,7 @@ function App() {
     if (!match) return;
     try {
       const next = declareMatchKoush(match, player);
-      setMatch(next); setSelectedCard(null); setState(next.game);
+      setMatch(next); setSelectedCard(null); setSelectedCardId(null); setState(next.game);
       setHistory(items => [...items.slice(-39), { state, log: movesLog }]); setFuture([]);
       appendEvent(`إعلان كوش من ${PLAYER_LABELS[player]} · إعادة التوزيع`);
       playGameSound('deal', soundOn);
@@ -110,15 +112,15 @@ function App() {
   const passKoush = () => {
     if (!match) return;
     const next = continueAfterKoushWindow(match);
-    setMatch(next); setState(next.game); setSelectedCard(null);
+    setMatch(next); setState(next.game); setSelectedCard(null); setSelectedCardId(null);
     appendEvent('متابعة اللعب بعد نافذة الكوش');
   };
-  const discardCard = (card: CardRank) => {
+  const discardCard = (card: CardRank, cardId?: string) => {
     if (!match) return;
     try {
-      const next = discardUnplayableCard(match, card);
-      setMatch(next); setSelectedCard(null); setNotice('');
-      const discardMove: Move = { id: `${card}:discard:${current}:${state.turn}`, card, kind: 'discard', actor: current, path: [], captured: [], cleared: [], distance: 0, note: 'تم التخلص من البطاقة لعدم وجود نقلة قانونية.' };
+      const next = discardUnplayableCard(match, card, Math.random, cardId);
+      setMatch(next); setSelectedCard(null); setSelectedCardId(null); setNotice('');
+      const discardMove: Move = { id: `${card}:discard:${current}:${state.turn}:${cardId ?? 'legacy'}`, card, cardId, kind: 'discard', actor: current, path: [], captured: [], cleared: [], distance: 0, note: 'تم التخلص من البطاقة لعدم وجود نقلة قانونية.' };
       flashMove(discardMove);
       commit(next.game, `${PLAYER_LABELS[current]} · التخلص من ${CARD_LABELS[card]} لعدم وجود نقلة قانونية`);
       playGameSound('move', soundOn);
@@ -146,16 +148,20 @@ function App() {
     }
     setNotice('هذه الخانة ليست وجهة قانونية للحركة المحددة.');
   };
-  const toggleCard = (rank: CardRank, player: Player) => {
-    if (match) { if (current === player && !privateBlind) { setSelectedCard(selectedCard === rank ? null : rank); setNotice(''); } return; }
+  const toggleCard = (rank: CardRank, player: Player, instanceId?: string) => {
+    if (match) { if (current === player && !privateBlind && instanceId) { setSelectedCard(rank); setSelectedCardId(instanceId); setNotice(''); } return; }
     const hand = state.hands[player];
-    const index = hand.lastIndexOf(rank);
     const changed = [...hand];
-    if (index >= 0) changed.splice(index, 1);
-    else {
-      const entered = mode === 'visible' ? PLAYERS.reduce<number>((count, seat) => count + state.hands[seat].filter(card => card === rank).length, 0) : state.hands[privatePlayer].filter(card => card === rank).length;
+    if (instanceId) {
+      const index = changed.findIndex(entry => cardInstanceId(entry) === instanceId);
+      if (index >= 0) changed.splice(index, 1);
+    } else {
+      const entered = mode === 'visible' ? PLAYERS.reduce<number>((count, seat) => count + state.hands[seat].filter(entry => cardRank(entry) === rank).length, 0) : state.hands[privatePlayer].filter(entry => cardRank(entry) === rank).length;
       const copiesLeft = 4 - entered - state.playedCards.filter(card => card === rank).length;
-      if (hand.length < 13 && copiesLeft > 0) changed.push(rank);
+      if (hand.length < 13 && copiesLeft > 0) {
+        manualCardSerial.current += 1;
+        changed.push(createCardInstance(rank, `manual-${player}-${manualCardSerial.current}`));
+      }
     }
     const next = { ...state, hands: { ...state.hands, [player]: changed } };
     commit(next);
@@ -163,13 +169,14 @@ function App() {
   const recordReveal = () => {
     if (match || revealedInput === 'no' || revealedInput === 'yes') return;
     const hands = { ...state.hands };
+    const playedCardIds = [...state.playedCardIds];
     const known = mode === 'visible' || revealedPlayer === privatePlayer;
     if (known) {
       hands[revealedPlayer] = [...hands[revealedPlayer]];
-      const index = hands[revealedPlayer].indexOf(revealedInput);
-      if (index >= 0) hands[revealedPlayer].splice(index, 1);
+      const index = hands[revealedPlayer].findIndex(entry => cardRank(entry) === revealedInput);
+      if (index >= 0) { const [removed] = hands[revealedPlayer].splice(index, 1); const id = cardInstanceId(removed); if (id) playedCardIds.push(id); }
     }
-    commit({ ...state, hands, playedCards: [...state.playedCards, revealedInput], playedBy: { ...state.playedBy, [revealedPlayer]: [...state.playedBy[revealedPlayer], revealedInput] } }, `كشف بطاقة ${CARD_LABELS[revealedInput]} · ${PLAYER_LABELS[revealedPlayer]}`);
+    commit({ ...state, hands, playedCardIds, playedCards: [...state.playedCards, revealedInput], playedBy: { ...state.playedBy, [revealedPlayer]: [...state.playedBy[revealedPlayer], revealedInput] } }, `كشف بطاقة ${CARD_LABELS[revealedInput]} · ${PLAYER_LABELS[revealedPlayer]}`);
   };
   const undo = () => {
     if (match || !history.length) return;
@@ -183,7 +190,7 @@ function App() {
   };
   const reset = () => {
     if (match?.phase === 'complete') { beginMatch(); return; }
-    setHistory([]); setFuture([]); setMatch(null); setState(initialState()); setMovesLog([]); setSelectedStone('0-0'); setSelectedCard(null); setLastMove(undefined); setNotice('');
+    setHistory([]); setFuture([]); setMatch(null); setState(initialState()); setMovesLog([]); setSelectedStone('0-0'); setSelectedCard(null); setSelectedCardId(null); setLastMove(undefined); setNotice('');
   };
   const addDemo = () => {
     const demo = initialState();
@@ -204,7 +211,7 @@ function App() {
       </header>
 
       <section className="command-deck pixel-panel">
-        <div className="mode-controls"><span className="eyebrow">لوحة التحكم</span><div className="segmented"><button className={allHands ? 'selected' : ''} onClick={() => setMode('visible')}>كل الأيدي</button><button className={!allHands ? 'selected' : ''} onClick={() => setMode('private')}>يدي فقط</button></div>{!allHands && <label className="compact-select">مقعدي<select value={privatePlayer} onChange={event => { const player = Number(event.target.value) as Player; setPrivatePlayer(player); setSelectedStone(`${player}-0`); setSelectedCard(null); }}><option value="0">الأحمر</option><option value="1">الأزرق</option><option value="2">الأخضر</option><option value="3">الأسود</option></select></label>}</div>
+        <div className="mode-controls"><span className="eyebrow">لوحة التحكم</span><div className="segmented"><button className={allHands ? 'selected' : ''} onClick={() => setMode('visible')}>كل الأيدي</button><button className={!allHands ? 'selected' : ''} onClick={() => setMode('private')}>يدي فقط</button></div>{!allHands && <label className="compact-select">مقعدي<select value={privatePlayer} onChange={event => { const player = Number(event.target.value) as Player; setPrivatePlayer(player); setSelectedStone(`${player}-0`); setSelectedCard(null); setSelectedCardId(null); }}><option value="0">الأحمر</option><option value="1">الأزرق</option><option value="2">الأخضر</option><option value="3">الأسود</option></select></label>}</div>
         <div className="command-actions toolbar-right"><label className="compact-select turn-select">دور اللعب<select value={current} disabled={!!match} onChange={event => { const player = Number(event.target.value) as Player; setSelectedStone(`${player}-0`); setSelectedCard(null); commit({ ...state, currentPlayer: player }); }}><option value="0">الأحمر</option><option value="1">الأزرق</option><option value="2">الأخضر</option><option value="3">الأسود</option></select></label>{manualTurn ? <><button className="pixel-button secondary" onClick={addDemo}>تحميل وضع تجريبي</button><button className="pixel-button primary" onClick={beginMatch}>▶ ابدأ التوزيع التلقائي</button></> : <span className="match-live-chip"><i />مباراة جارية</span>}<button className="pixel-button danger" onClick={reset}>{match ? match.phase === 'complete' ? 'مباراة جديدة' : 'إنهاء المباراة' : '＋ إعادة الوضع'}</button></div>
       </section>
 
@@ -213,11 +220,11 @@ function App() {
         <div className="deal-state"><span>الموزع <b style={{ color: PLAYER_COLORS[match.dealer] }}>{PLAYER_LABELS[match.dealer]}</b></span><span>التوزيع <b>{match.batch + 1} من ٣ · {match.batch === 2 ? '٥' : '٤'} بطاقات</b></span><span>الدورة <b>{match.cycle}</b></span><span>الدور <b>{PLAYER_LABELS[match.game.currentPlayer]}</b></span></div>
         <div className="hand-counts">{PLAYERS.map(player => <span key={player} className={match.lastDealt.includes(player) ? 'dealt-now' : ''} style={{ '--seat': PLAYER_COLORS[player] } as CSSProperties}><i />{PLAYER_LABELS[player]} · {match.game.hands[player].length}</span>)}</div>
         {match.phase === 'koush' && <div className="koush-controls"><div><b>من يعلن أولًا؟</b><small>يُقبل إعلان واحد؛ أو تابع دون إعلان.</small></div>{match.eligibleToDeclare.map(player => <button className="pixel-button secondary" key={player} onClick={() => declareKoushFor(player)}>إعلان كوش · {PLAYER_LABELS[player]}</button>)}<button className="pixel-button primary" onClick={passKoush}>متابعة اللعب</button></div>}
-        {visibleDiscard && <div className="discard-controls"><div><b>لا توجد حركة قانونية</b><small>اختر بطاقة واحدة للتخلص منها وإنهاء الدور.</small></div>{Array.from(new Set(match.game.hands[current])).map(card => <button className="pixel-card discard-card" key={card} onClick={() => discardCard(card)}>{CARD_LABELS[card]}</button>)}</div>}
+        {visibleDiscard && <div className="discard-controls"><div><b>لا توجد حركة قانونية</b><small>اختر بطاقة واحدة للتخلص منها وإنهاء الدور.</small></div>{match.game.hands[current].map((entry, index) => { const card = cardRank(entry), id = cardInstanceId(entry); return <button className="pixel-card discard-card" key={id ?? `${card}-${index}`} data-card-id={id} aria-label={`التخلص من ${CARD_LABELS[card]} · نسخة ${index + 1}`} onClick={() => discardCard(card, id)}>{CARD_LABELS[card]}</button>; })}</div>}
       </section>}
 
       <section className="play-layout" aria-label="لوحة المباراة ومقاعد اللاعبين">
-        {PLAYERS.map(player => <PlayerStation key={player} player={player} state={state} match={match} current={current} mode={mode} privatePlayer={privatePlayer} selectedCard={selectedCard} selectedStone={selectedStone} onSelectStone={setSelectedStone} onCard={rank => toggleCard(rank, player)} className={seatClass[player]} />)}
+        {PLAYERS.map(player => <PlayerStation key={player} player={player} state={state} match={match} current={current} mode={mode} privatePlayer={privatePlayer} selectedCard={selectedCard} selectedCardId={selectedCardId} selectedStone={selectedStone} onSelectStone={setSelectedStone} onCard={(rank, id) => toggleCard(rank, player, id)} className={seatClass[player]} />)}
         <section className="board-stage pixel-panel">
           <div className="board-stage-header"><div><span className="eyebrow">ميدان اللعب · 2 × 2</span><h1>{match?.phase === 'complete' ? 'نهاية المباراة' : 'لوحة جاكارو'}</h1></div><div className="board-meta"><span className="eval-meter">تقييم الفريق <b>{evaluation > 0 ? '+' : ''}{evaluation.toFixed(1)}</b></span><span className="engine-depth">ENGINE · 76 CELL ROUTE</span></div></div>
           <PixelBoard state={state} selectedStone={selectedStone} legalMoves={shownMoves} lastMove={lastMove} winner={match?.phase === 'complete' ? winner : undefined} onPositionClick={onBoardCell} />
@@ -232,7 +239,7 @@ function App() {
           <div className="score-footnote">التقييم مؤشر تكتيكي استرشادي، وليس ضمانًا للفوز أو ادعاءً بالأمثلية.</div>
         </section>
         <section className="pixel-panel legal-panel"><PanelHeading index="02" title="الحركات القانونية" tag={`${shownMoves.length} خيار`} />
-          <div className="legal-toolbar"><span>بطاقة التصفية</span><button className={`filter-pill ${selectedCard === null ? 'active' : ''}`} onClick={() => setSelectedCard(null)}>الكل</button>{[...new Set(currentLegalMoves.map(move => move.card))].map(card => <button className={`filter-pill ${selectedCard === card ? 'active' : ''}`} key={card} onClick={() => setSelectedCard(selectedCard === card ? null : card)}>{CARD_LABELS[card]} <small>{currentLegalMoves.filter(move => move.card === card).length}</small></button>)}</div>
+          <div className="legal-toolbar"><span>بطاقة التصفية</span><button className={`filter-pill ${selectedCard === null ? 'active' : ''}`} onClick={() => { setSelectedCard(null); setSelectedCardId(null); }}>الكل</button>{[...new Set(currentLegalMoves.map(move => move.card))].map(card => <button className={`filter-pill ${selectedCard === card && selectedCardId === null ? 'active' : ''}`} key={card} onClick={() => { setSelectedCard(selectedCard === card && selectedCardId === null ? null : card); setSelectedCardId(null); }}>{CARD_LABELS[card]} <small>{currentLegalMoves.filter(move => move.card === card).length}</small></button>)}</div>
           {privateBlind ? <div className="empty-pixel compact-empty">الحركات مخفية حتى تختار مقعد اللاعب صاحب الدور.</div> : shownMoves.length ? <><div className="legal-move-list">{shownMoves.slice(0, allMoveOptions ? undefined : 10).map((move, index) => <button key={`${move.id}-${index}`} className="legal-move-option" onClick={() => record(move)}><span className="legal-rank">{CARD_LABELS[move.card]}</span><span className="legal-description">{moveTitle(move)}</span><small>{move.to ? describeLocation(move.to) : move.kind === 'burn' ? 'حرق بطاقة' : 'خيار خاص'}</small><b>←</b></button>)}</div>{shownMoves.length > 10 && <button className="show-all" onClick={() => setAllMoveOptions(value => !value)}>{allMoveOptions ? 'عرض أقل' : `عرض كل الحركات (${shownMoves.length})`}</button>}</> : <div className="empty-pixel compact-empty">لا توجد حركات متاحة لهذا الدور.</div>}
         </section>
         <section className="pixel-panel event-panel history-panel"><PanelHeading index="03" title="سجل المباراة" tag={String(movesLog.length)} />
@@ -249,13 +256,13 @@ function App() {
   );
 }
 
-function PlayerStation({ player, state, match, current, mode, privatePlayer, selectedCard, selectedStone, onSelectStone, onCard, className }: {
-  player: Player; state: GameState; match: MatchState | null; current: Player; mode: 'visible' | 'private'; privatePlayer: Player; selectedCard: CardRank | null; selectedStone: string; onSelectStone: (id: string) => void; onCard: (rank: CardRank) => void; className: string;
+function PlayerStation({ player, state, match, current, mode, privatePlayer, selectedCard, selectedCardId, selectedStone, onSelectStone, onCard, className }: {
+  player: Player; state: GameState; match: MatchState | null; current: Player; mode: 'visible' | 'private'; privatePlayer: Player; selectedCard: CardRank | null; selectedCardId: string | null; selectedStone: string; onSelectStone: (id: string) => void; onCard: (rank: CardRank, id?: string) => void; className: string;
 }) {
   const active = !!match && match.phase !== 'complete' && current === player;
   const eligible = match?.phase === 'koush' && match.eligibleToDeclare.includes(player);
   const hidden = !!match && mode === 'private' && privatePlayer !== player;
-  const cards: CardRank[] = match ? match.game.hands[player] : RANKS;
+  const cards: CardEntry[] = match ? match.game.hands[player] : RANKS;
   const counts = match?.game.hands[player].length ?? state.hands[player].length;
   const koush = match?.koush.consecutiveNoFaceCard[player] ?? 0;
   const style = { '--seat': PLAYER_COLORS[player] } as CSSProperties;
@@ -264,9 +271,25 @@ function PlayerStation({ player, state, match, current, mode, privatePlayer, sel
     <div className="station-heading"><span className="seat-mark">{player + 1}</span><div><strong>{PLAYER_LABELS[player]}</strong><small>الفريق {TEAMS[player] + 1} · {player % 2 === 0 ? 'مقابل الشريك' : 'شراكة متقابلة'}</small></div><span className="station-card-count">{counts}<small> ورقة</small></span></div>
     <div className="station-flags">{active && <b className="turn-flag">● الدور الحالي</b>}{match && <span className="koush-counter">كوش {koush}/3</span>}{eligible && <b className="eligible-flag">مؤهل لإعلان كوش</b>}{match?.dealer === player && <span className="dealer-flag">الموزع</span>}</div>
     <div className={`station-hand cards ${hidden ? 'hand-concealed' : ''}`}>
-      {hidden ? <div className="hand-back" aria-label={`أوراق ${PLAYER_LABELS[player]} مخفية`}><span>▧ ▧ ▧ ▧ ▧</span><small>الأوراق مخفية · غيّر المقعد لعرض يدك</small></div> : cards.length ? cards.map((rank, index) => <button key={`${rank}-${index}`} className={`pixel-card card ${match ? 'live-card' : state.hands[player].includes(rank) ? 'in-hand' : ''} ${selectedCard === rank && current === player ? 'selected-card' : ''}`} onClick={() => onCard(rank)} disabled={!!match && current !== player} title={match ? `تصفية الحركات حسب ${CARD_LABELS[rank]}` : `إضافة أو إزالة ${CARD_LABELS[rank]}`} aria-label={`${CARD_LABELS[rank]} · ${PLAYER_LABELS[player]}`}>{CARD_LABELS[rank]}</button>) : <span className="empty-hand">لا أوراق في اليد</span>}
+      {hidden ? <div className="hand-back" aria-label={`أوراق ${PLAYER_LABELS[player]} مخفية`}><span>▧ ▧ ▧ ▧ ▧</span><small>الأوراق مخفية · غيّر المقعد لعرض يدك</small></div> : cards.length ? cards.map((entry, index) => {
+        const rank = cardRank(entry);
+        const id = cardInstanceId(entry);
+        const copies = cards.slice(0, index + 1).filter(card => cardRank(card) === rank).length;
+        const manualCount = state.hands[player].filter(card => cardRank(card) === rank).length;
+        return <button key={id ?? `${rank}-${index}`} data-card-id={id} className={`pixel-card card ${match ? 'live-card' : manualCount ? 'in-hand' : ''} ${match ? selectedCardId === id ? 'selected-card' : '' : selectedCard === rank && manualCount > 0 ? 'selected-card' : ''}`} onClick={() => onCard(rank, id)} disabled={!!match && current !== player} title={match ? `تحديد ${CARD_LABELS[rank]} · نسخة ${copies}` : `إضافة أو إزالة ${CARD_LABELS[rank]}`} aria-label={`${CARD_LABELS[rank]} · نسخة ${copies} · ${PLAYER_LABELS[player]}`}>
+          {CARD_LABELS[rank]}{!match && manualCount > 0 && <small className="manual-copy-count">{manualCount}</small>}
+        </button>;
+      }) : <span className="empty-hand">لا أوراق في اليد</span>}
     </div>
-    {!match && <div className="station-hint">اختر بطاقة لإضافتها أو إزالتها من اليد.</div>}
+    {!match && <>
+      <div className="station-hint">اضغط القيمة لإضافة نسخة؛ اضغط نسخة بيدك لحذفها.</div>
+      {!!state.hands[player].length && <div className="hand-instance-tray" aria-label={`نسخ الأوراق في يد ${PLAYER_LABELS[player]}`}>
+        {state.hands[player].map((entry, index) => {
+          const rank = cardRank(entry), id = cardInstanceId(entry) ?? `legacy-${player}-${rank}-${index}`;
+          return <button key={id} type="button" data-card-id={id} className="card-instance-remove" title={`حذف نسخة ${CARD_LABELS[rank]}`} aria-label={`حذف نسخة ${CARD_LABELS[rank]}`} onClick={() => onCard(rank, cardInstanceId(entry))}>{CARD_LABELS[rank]} <small>×</small></button>;
+        })}
+      </div>}
+    </>}
     <div className="station-stones">{playerStones.map((stone, index) => <button type="button" key={stone.id} className={`stone-chip ${selectedStone === stone.id ? 'chosen' : ''}`} disabled={!!match} onClick={() => onSelectStone(stone.id)} aria-label={`اختيار حجر ${PLAYER_LABELS[player]} ${index + 1}`}><i style={{ background: PLAYER_COLORS[player] }} />{index + 1}<small>{stoneLocationLabel(stone.location)}</small></button>)}</div>
   </section>;
 }
